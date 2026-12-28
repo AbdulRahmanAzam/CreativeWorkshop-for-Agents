@@ -15,7 +15,7 @@ On Windows use `bin\cw.cmd` and `.venv\Scripts\python.exe`.
 - `tools/build_site.py` combines research, provider bindings, contracts and recipes. It generates the search data, CLI reference, README statistics, `sitemap.xml` and a plain text guide directory in `llms.txt`. Edit the sources instead of the generated files. Each job in `jobs.yaml` becomes a page in `jobs/`, and the build stops when a job names something that does not work today. Use `titles.yaml` for catalog labels when the generated title reads poorly.
 - `search.js` ranks queries in the browser. An exact utility ID opens one result, so you can share a link such as [resize](https://imagine-art.github.io/CreativeWorkshop-for-Agents/?q=image.geometry.resize).
 - `app.js` handles filtering and commands. The static reference uses `reference.template` and works without JavaScript.
-- `theme.js` applies the saved Light or Dark choice before the stylesheet loads. System follows the device setting and clears the saved choice. With JavaScript disabled, the guides and reference still follow the device theme.
+- `theme.js` applies the saved Light or Dark choice before the stylesheet loads. The switch follows the device by default. Switching back to the device’s current theme clears the saved choice. With JavaScript disabled, the guides and reference still follow the device theme.
 
 The [website workflow](../.github/workflows/pages.yml) tests changes on pull requests and publishes from `main` to GitHub Pages.
 

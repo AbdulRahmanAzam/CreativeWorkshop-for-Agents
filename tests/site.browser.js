@@ -272,14 +272,14 @@ async function check() {
     await page.setViewportSize({ width: 375, height: 800 });
     const background = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
     const dark = "rgb(18, 18, 25)", light = "rgb(255, 255, 255)";
-    assert.equal(await page.inputValue("#theme"), "system");
+    assert.equal(await page.getAttribute("html", "data-theme"), "system");
     await page.emulateMedia({ colorScheme: "dark" });
     assert.equal(await background(), dark);
     await page.click(".menu");
-    await page.selectOption("#theme", "light");
+    await page.getByRole("switch", { name: "Dark mode", checked: true }).click();
     assert.equal(await background(), light);
     await page.goto("http://127.0.0.1:8765/jobs/add-subtitles-to-video.html");
-    assert.equal(await page.inputValue("#theme"), "light");
+    assert.equal(await page.getAttribute("#theme", "aria-checked"), "false");
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 375);
     assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), "rgb(255, 255, 255)");
     assert.equal(await page.textContent(".top [aria-current]"), "Guides");
@@ -291,14 +291,16 @@ async function check() {
     await page.waitForSelector("#browse");
 
     await page.setViewportSize({ width: 1280, height: 800 });
-    await page.selectOption("#theme", "dark");
     await page.emulateMedia({ colorScheme: "light" });
+    await page.focus("#theme");
+    await page.keyboard.press("Space");
+    assert.equal(await page.getAttribute("#theme", "aria-checked"), "true");
     await page.goto("http://127.0.0.1:8765/reference.html");
     assert.equal(await background(), dark);
-    await page.selectOption("#theme", "system");
+    await page.click("#theme");
     assert.equal(await background(), light);
     await page.reload();
-    assert.equal(await page.inputValue("#theme"), "system");
+    assert.equal(await page.getAttribute("html", "data-theme"), "system");
     await page.setViewportSize({ width: 375, height: 800 });
 
     // An extra input can already use the first numbered fallback for a later input.

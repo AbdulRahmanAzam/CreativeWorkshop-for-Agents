@@ -11,7 +11,7 @@
     const dark = theme === "system" ? system.matches : theme === "dark";
     bar.content = dark ? "#121219" : "#ffffff";
     const picker = document.getElementById("theme");
-    if (picker) picker.value = theme;
+    if (picker) picker.setAttribute("aria-checked", dark);
   }
 
   // Read the override before the first paint. CSS handles the device preference on its own.
@@ -30,13 +30,16 @@
   });
   document.addEventListener("DOMContentLoaded", () => {
     const picker = document.getElementById("theme");
-    picker.value = root.dataset.theme;
-    picker.closest("label").hidden = false;
-    picker.addEventListener("change", () => {
-      apply(picker.value);
+    apply(root.dataset.theme);
+    picker.hidden = false;
+    picker.addEventListener("click", () => {
+      const dark = picker.getAttribute("aria-checked") !== "true";
+      // Switching back to the device's appearance also resumes automatic changes.
+      const choice = dark === system.matches ? "system" : dark ? "dark" : "light";
+      apply(choice);
       try {
-        if (picker.value === "system") localStorage.removeItem(key);
-        else localStorage.setItem(key, picker.value);
+        if (choice === "system") localStorage.removeItem(key);
+        else localStorage.setItem(key, choice);
       } catch { /* Keep the selection for this page when storage is blocked. */ }
     });
   });

@@ -88,7 +88,7 @@ footer nav a { display: inline-flex; align-items: center; }
   background: radial-gradient(light-dark(#cec2f1, #64528e) .85px, transparent 1.05px) center / 18px 18px;
   mask-image: linear-gradient(to right, #0009, transparent 36% 64%, #0009);
 }
-.hero-content { position: relative; max-width: 1420px; margin: auto; text-align: center; padding: 58px 16px 54px; }
+.hero-content { position: relative; max-width: 1420px; margin: auto; text-align: center; padding: 74px 16px 70px; }
 .hero-content > img {
   position: absolute; top: 50%; transform: translateY(-50%); height: auto; pointer-events: none;
   filter: drop-shadow(0 16px 16px #3f1d7c15);
@@ -189,31 +189,37 @@ select {
 .segmented { border-radius: 12px; background: var(--soft); padding: 4px; }
 .segmented button[aria-pressed=true] { background: var(--panel); box-shadow: 0 1px 4px #261c5220; color: var(--ink); }
 
-/* The theme control stays in the navigation on every page. */
-.appearance {
-  position: relative; display: flex; align-items: center; gap: 10px; color: var(--body);
-  font-size: .9rem; font-weight: 500; border-radius: 10px;
+/* One switch with a full touch target, including on the mobile menu. */
+#theme {
+  display: flex; align-items: center; min-height: 44px; border-radius: 22px; color: var(--body);
 }
-.appearance svg { display: none; width: 18px; height: 18px; pointer-events: none; }
-[data-theme="system"] .appearance .system, [data-theme="light"] .appearance .light,
-[data-theme="dark"] .appearance .dark { display: block; }
-.appearance select {
-  border: 1px solid var(--line); border-radius: 10px; padding: 0 30px 0 36px;
-  height: 38px; background-color: transparent; color: var(--ink); font-size: .88rem;
+#theme span:first-child { display: none; }
+#theme .track {
+  display: grid; grid-template-columns: 1fr 1fr; place-items: center; position: relative;
+  width: 66px; height: 34px; padding: 3px; border-radius: 20px;
+  background: light-dark(#efeff5, #2b293a); box-shadow: inset 0 0 0 1px var(--line);
 }
-.appearance select:hover { background-color: var(--soft); }
-.appearance span { display: none; }
-.appearance svg { position: absolute; left: 11px; }
-@media (min-width: 861px) and (max-width: 1060px) {
-  .appearance select { width: 40px; padding: 0; opacity: 0; }
-  .appearance:focus-within { outline: 3px solid var(--purple); }
-  .appearance:hover { background: var(--soft); }
+#theme .track::before {
+  content: ""; position: absolute; left: 4px; width: 28px; height: 28px;
+  background: var(--paper); border-radius: 50%; box-shadow: 0 1px 4px #100e2833;
+}
+#theme svg { position: relative; width: 17px; height: 17px; stroke-width: 2; color: var(--muted); }
+#theme[aria-checked=true] .track::before { transform: translateX(30px); background: var(--accent-fill); }
+#theme[aria-checked=true] .dark { color: white; }
+#theme[aria-checked=false] .light { color: var(--purple); }
+#theme:hover .track { box-shadow: inset 0 0 0 1px var(--purple); }
+@media (prefers-reduced-motion: no-preference) {
+  #theme .track::before { transition: transform .2s ease-out; }
 }
 @media (max-width: 860px) {
-  .appearance { margin-top: 5px; padding: 10px 12px 4px 16px; border-top: 1px solid var(--line); border-radius: 0; }
-  .appearance svg { position: static; }
-  .appearance span { display: inline; font-size: 1rem; }
-  .appearance select { margin-left: auto; height: 44px; padding-left: 12px; }
+  #theme {
+    width: 100%; justify-content: space-between; font-weight: 500; padding: 12px 10px 4px 16px;
+    margin-top: 6px; border-top: 1px solid var(--line); border-radius: 0;
+  }
+  #theme span:first-child { display: inline; }
+}
+@media (forced-colors: active) {
+  #theme .track, #theme .track::before { outline: 1px solid ButtonText; }
 }
 mark { background: light-dark(#ffe99b, #624917); color: var(--ink); }
 
@@ -362,7 +368,7 @@ dialog nav { display: flex; gap: 8px 22px; flex-wrap: wrap; margin-top: 14px; fo
   .top .brand { font-size: 1.13rem; gap: 6px; }
   .top nav { gap: 13px; }
   .gh span, .search kbd { display: none; }
-  .hero-content { padding-block: 46px; }
+  .hero-content { padding-block: 56px; }
   .lead { font-size: 1rem; }
   .search, .examples { width: min(58vw, 610px); }
   .search { gap: 10px; padding: 6px 7px 6px 15px; border-radius: 15px; }
