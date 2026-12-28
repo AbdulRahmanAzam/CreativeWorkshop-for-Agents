@@ -201,22 +201,62 @@
     const extra = choices.filter(([id]) => !Object.hasOwn(MEDIA, id));
     const bar = $("domains");
     const focused = bar.contains(document.activeElement);
-    bar.replaceChildren(...main.map(([id, label]) => {
+    const toggle = $("extra-toggle");
+    const menu = $("extra-domains");
+    const selected = extra.find(([id]) => state.domain === id);
+    const item = ([id, label]) => {
       const button = mediaButton(id, label);
       button.setAttribute("aria-pressed", state.domain === id);
       return button;
-    }));
-    if (extra.length) {
-      const select = document.createElement("select");
-      select.setAttribute("aria-label", "More media types");
-      select.add(new Option("More", ""));
-      select.options[0].disabled = true;
-      for (const [id, label] of extra) select.add(new Option(label, id));
-      if (extra.some(([id]) => id === state.domain)) select.value = state.domain;
-      select.onchange = () => filter("domain", select.value);
-      bar.appendChild(select);
+    };
+    menu.hidePopover();
+    $("primary-domains").replaceChildren(...main.map(item));
+    menu.replaceChildren(...extra.map(item));
+    toggle.hidden = !extra.length;
+    toggle.querySelector("span").textContent = selected ? selected[1] : "More";
+    toggle.classList.toggle("selected", !!selected);
+    if (focused) (selected ? toggle : bar.querySelector('[aria-pressed="true"]')).focus({ preventScroll: true });
+  }
+
+  function setupExtraDomains() {
+    const toggle = $("extra-toggle");
+    const menu = $("extra-domains");
+    function position() {
+      if (!menu.matches(":popover-open")) return;
+      const rect = toggle.getBoundingClientRect();
+      if (!rect.width || rect.bottom < 0 || rect.top > innerHeight) return menu.hidePopover();
+      const below = innerHeight - rect.bottom;
+      const above = below < menu.scrollHeight + 20 && rect.top > below;
+      menu.style.maxHeight = Math.max(0, (above ? rect.top : below) - 20) + "px";
+      menu.style.left = Math.max(12, rect.right - menu.offsetWidth) + "px";
+      menu.style.top = (above ? rect.top - menu.offsetHeight - 8 : rect.bottom + 8) + "px";
     }
-    if (focused) (bar.querySelector('[aria-pressed="true"]') || bar.querySelector("select")).focus({ preventScroll: true });
+    menu.addEventListener("toggle", event => {
+      if (event.newState === "open") {
+        position();
+        (menu.querySelector('[aria-pressed="true"]') || menu.firstElementChild)?.focus({ preventScroll: true });
+      }
+    });
+    window.addEventListener("resize", position);
+    window.addEventListener("scroll", position, { passive: true });
+    toggle.addEventListener("keydown", event => {
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        menu.showPopover();
+      }
+    });
+    menu.addEventListener("keydown", event => {
+      const button = event.target;
+      const next = {
+        ArrowDown: button.nextElementSibling || menu.firstElementChild,
+        ArrowUp: button.previousElementSibling || menu.lastElementChild,
+        Home: menu.firstElementChild, End: menu.lastElementChild,
+      }[event.key];
+      if (next) {
+        event.preventDefault();
+        next.focus();
+      }
+    });
   }
 
   function renderFilter(key, rows, labels, all) {
@@ -389,6 +429,7 @@
     $("toolbar").hidden = false;
     $("filters").hidden = false;
     $("filter-toggle").onclick = event => showFilters(event.currentTarget.getAttribute("aria-expanded") !== "true");
+    setupExtraDomains();
     $("media-list").replaceChildren(...state.labels.map(([id, label]) => mediaButton(id, label)));
     $("media-list").onclick = event => {
       const button = event.target.closest("button");
@@ -431,7 +472,7 @@
     }
     for (const key of ["task", "domain"]) {
       $(key + "s").onclick = event => {
-        const button = event.target.closest("button");
+        const button = event.target.closest("button[data-" + key + "]");
         if (button) filter(key, button.dataset[key]);
       };
       $(key).onchange = event => filter(key, event.target.value);

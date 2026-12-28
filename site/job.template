@@ -6,7 +6,9 @@
   <title>{{ title }}</title>
   <meta name="description" content="{{ description }}">
   <link rel="canonical" href="{{ url }}">
+  <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#ffffff">
+  <script src="../theme.js"></script>
   <meta property="og:title" content="{{ title }}">
   <meta property="og:description" content="{{ description }}">
   <meta property="og:url" content="{{ url }}">

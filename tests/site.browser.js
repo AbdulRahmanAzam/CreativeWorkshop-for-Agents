@@ -5,7 +5,7 @@ const { utilities } = require("../site/data/utilities.json");
 async function check() {
   const browser = await chromium.launch({ channel: "chrome" });
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage({ colorScheme: "light" });
     page.setDefaultTimeout(10000);
     const errors = [];
     page.on("pageerror", error => errors.push(error));
@@ -36,9 +36,22 @@ async function check() {
     assert.equal(new URL(page.url()).searchParams.get("domain"), "image");
     await page.goBack();
     await page.waitForSelector("#featured");
-    await page.selectOption("#domains select", "font");
+    await page.focus("#extra-toggle");
+    await page.keyboard.press("ArrowDown");
+    await page.waitForSelector("#extra-domains button:focus");
+    await page.keyboard.press("End");
+    assert.ok(await page.isVisible("#extra-domains button:last-child:focus"));
+    await page.keyboard.press("Escape");
+    assert.ok(await page.isVisible("#extra-toggle:focus"));
+    await page.click("#extra-toggle");
+    await page.click('#extra-domains [data-domain="font"]');
     await page.waitForSelector('details[data-id^="font."]');
-    assert.equal(await page.inputValue("#domains select"), "font");
+    assert.equal(await page.inputValue("#domain"), "font");
+    assert.equal(await page.textContent("#extra-toggle span"), "Fonts");
+    await page.click("#extra-toggle");
+    await page.waitForSelector('#extra-domains [aria-pressed="true"]:focus');
+    await page.click("#q");
+    assert.equal(await page.isVisible("#extra-domains"), false);
     await page.click("#clear-filters");
     await page.click("#filter-toggle");
     await page.click('#tasks [data-task="convert"]');
@@ -257,7 +270,16 @@ async function check() {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
 
     await page.setViewportSize({ width: 375, height: 800 });
+    const background = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    const dark = "rgb(18, 18, 25)", light = "rgb(255, 255, 255)";
+    assert.equal(await page.inputValue("#theme"), "system");
+    await page.emulateMedia({ colorScheme: "dark" });
+    assert.equal(await background(), dark);
+    await page.click(".menu");
+    await page.selectOption("#theme", "light");
+    assert.equal(await background(), light);
     await page.goto("http://127.0.0.1:8765/jobs/add-subtitles-to-video.html");
+    assert.equal(await page.inputValue("#theme"), "light");
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 375);
     assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), "rgb(255, 255, 255)");
     assert.equal(await page.textContent(".top [aria-current]"), "Guides");
@@ -267,6 +289,17 @@ async function check() {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 375);
     await page.locator("main").getByRole("link", { name: "Search all tools" }).click();
     await page.waitForSelector("#browse");
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.selectOption("#theme", "dark");
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.goto("http://127.0.0.1:8765/reference.html");
+    assert.equal(await background(), dark);
+    await page.selectOption("#theme", "system");
+    assert.equal(await background(), light);
+    await page.reload();
+    assert.equal(await page.inputValue("#theme"), "system");
+    await page.setViewportSize({ width: 375, height: 800 });
 
     // An extra input can already use the first numbered fallback for a later input.
     const audio = utilities.find(item => item.id === "audio.mix.duck");

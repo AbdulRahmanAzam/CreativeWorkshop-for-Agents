@@ -147,7 +147,10 @@ test("every page can be told apart in search results and link previews", () => {
     }
     assert.match(html, /<meta property="og:image" content="https:/);
     assert.ok(title.length <= 70 && description.length <= 165, `${file} is cut short in results`);
-    if (file !== "index.html") assert.doesNotMatch(html, /<script|\u2014|\{\{/, file);
+    const theme = `<script src="${file.startsWith("jobs/") ? "../" : ""}theme.js"></script>`;
+    assert.ok(html.includes(theme) && html.indexOf(theme) < html.indexOf('rel="stylesheet"'), file);
+    assert.equal(html.match(/id="theme"/g)?.length, 1);
+    if (file !== "index.html") assert.doesNotMatch(html.replace(theme, ""), /<script|\u2014|\{\{/, file);
   }
 });
 
