@@ -67,6 +67,10 @@ svg {
 .top nav [aria-current] {
   color: var(--purple); font-weight: 610;
 }
+@media (min-width: 861px) {
+  .top nav:has(#theme:not([hidden])) { flex: 1; }
+  .top nav a:first-child, #theme { margin-inline-start: auto; }
+}
 .actions { gap: 24px; }
 .top .gh { color: var(--ink); }
 .gh svg { fill: currentColor; stroke: none; width: 20px; height: 20px; }
@@ -356,8 +360,7 @@ dialog nav { display: flex; gap: 8px 22px; flex-wrap: wrap; margin-top: 14px; fo
 
 @media (max-width: 1160px) {
   :root { --page: 93%; }
-  .toolbar button { padding-left: 10px; font-size: .87rem; }
-  .toolbar button { padding-right: 10px; gap: 6px; }
+  .toolbar button { padding-inline: 10px; font-size: .87rem; gap: 6px; }
   .features { gap: 16px; }
   .features h3 { font-size: 1.03rem; }
   .task-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
