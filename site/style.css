@@ -88,7 +88,7 @@ footer nav a { display: inline-flex; align-items: center; }
   background: radial-gradient(light-dark(#cec2f1, #64528e) .85px, transparent 1.05px) center / 18px 18px;
   mask-image: linear-gradient(to right, #0009, transparent 36% 64%, #0009);
 }
-.hero-content { position: relative; max-width: 1420px; margin: auto; text-align: center; padding: 74px 16px 70px; }
+.hero-content { position: relative; max-width: 1420px; margin: auto; text-align: center; padding: 84px 16px 80px; }
 .hero-content > img {
   position: absolute; top: 50%; transform: translateY(-50%); height: auto; pointer-events: none;
   filter: drop-shadow(0 16px 16px #3f1d7c15);
