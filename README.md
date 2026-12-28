@@ -135,6 +135,19 @@ bin/cw plan image.product.clean-cutout examples/landscape.png
 On Windows, replace `bin/cw` with `.\bin\cw.cmd`. To build your own recipe, start with
 [an existing one](recipes/) and follow the [pipeline guide](AGENTS.md#3-pipelines).
 
+## Audio and video guides
+
+[@AtomNetw0rk](https://github.com/AtomNetw0rk) contributed these six tools and their guides,
+along with a [fix for exact video crops](https://github.com/imagine-art/CreativeWorkshop-for-Agents/pull/385).
+All seven changes shipped together in [#406](https://github.com/imagine-art/CreativeWorkshop-for-Agents/pull/406).
+
+- [Find possible clipping in a recording](docs/guides/check-audio-clipping.md)
+- [Check the join between two shots](docs/guides/check-shot-overlap.md)
+- [Replace a section of picture](docs/guides/replace-picture-range.md)
+- [Check the exposure and channel balance of a frame](docs/guides/check-video-scopes.md)
+- [Measure picture motion between two cuts](docs/guides/measure-picture-motion.md)
+- [Guide the eye with a moving spotlight](docs/guides/moving-spotlight.md)
+
 ## How it works
 
 - **Local processing.** CreativeWorkshop edits files on your computer. Check your AI assistant's privacy settings before sharing sensitive files with it.
