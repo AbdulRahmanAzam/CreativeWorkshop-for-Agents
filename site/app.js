@@ -209,6 +209,12 @@
       button.setAttribute("aria-pressed", state.domain === id);
       return button;
     };
+    if (!menu.hidePopover) {
+      toggle.hidden = menu.hidden = true;
+      $("primary-domains").replaceChildren(...choices.map(item));
+      if (focused) bar.querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
+      return;
+    }
     menu.hidePopover();
     $("primary-domains").replaceChildren(...main.map(item));
     menu.replaceChildren(...extra.map(item));
@@ -221,6 +227,7 @@
   function setupExtraDomains() {
     const toggle = $("extra-toggle");
     const menu = $("extra-domains");
+    if (!menu.showPopover) return;
     function position() {
       if (!menu.matches(":popover-open")) return;
       const rect = toggle.getBoundingClientRect();
@@ -234,8 +241,13 @@
     menu.addEventListener("toggle", event => {
       if (event.newState === "open") {
         position();
-        (menu.querySelector('[aria-pressed="true"]') || menu.firstElementChild)?.focus({ preventScroll: true });
+        const active = menu.querySelector('[aria-pressed="true"]') || menu.firstElementChild;
+        active?.focus({ preventScroll: true });
+        active?.scrollIntoView({ block: "nearest" });
       }
+    });
+    $("domains").addEventListener("focusout", event => {
+      if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) menu.hidePopover();
     });
     window.addEventListener("resize", position);
     window.addEventListener("scroll", position, { passive: true });

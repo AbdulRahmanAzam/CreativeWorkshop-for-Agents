@@ -50,6 +50,12 @@ async function check() {
     assert.equal(await page.textContent("#extra-toggle span"), "Fonts");
     await page.click("#extra-toggle");
     await page.waitForSelector('#extra-domains [aria-pressed="true"]:focus');
+    await page.keyboard.press("End");
+    await page.keyboard.press("Tab");
+    assert.equal(await page.isVisible("#extra-domains"), false);
+    assert.equal(await page.inputValue("#domain"), "font");
+    await page.click("#extra-toggle");
+    await page.waitForSelector('#extra-domains button:focus');
     await page.click("#q");
     assert.equal(await page.isVisible("#extra-domains"), false);
     await page.click("#clear-filters");

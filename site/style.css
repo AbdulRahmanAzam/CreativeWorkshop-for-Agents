@@ -295,7 +295,6 @@ summary:hover .title, .result[open] .title { color: var(--purple); }
 details[open] .row svg { transform: rotate(180deg); }
 .title { font-size: 1.14rem; font-weight: 620; letter-spacing: -.02em; }
 .summary { display: block; color: var(--body); margin: 4px 0 10px; font-size: .96rem; }
-mark { background: var(--tint); color: inherit; }
 .meta { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center; color: var(--muted); font-size: .83rem; }
 code, pre { font: .84rem/1.6 var(--mono); }
 .meta code, .detail p code { color: light-dark(#5c4095, #c5a6ff); }
