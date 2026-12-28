@@ -148,6 +148,15 @@ All seven changes shipped together in [#406](https://github.com/imagine-art/Crea
 - [Measure picture motion between two cuts](docs/guides/measure-picture-motion.md)
 - [Guide the eye with a moving spotlight](docs/guides/moving-spotlight.md)
 
+## PDF forms, video privacy and animation
+
+[@Sarim-Khan-err](https://github.com/Sarim-Khan-err) contributed the work behind these tools in [#345](https://github.com/imagine-art/CreativeWorkshop-for-Agents/pull/345).
+
+- [Fill a PDF form](spec/capabilities/document/pdf/fill-form.yaml) with a JSON file of field names and values.
+- [Track faces](spec/capabilities/video/analyze/track-faces.yaml) and [mask moving areas](spec/capabilities/video/effects/hide-areas.yaml). Check the result for missed faces before sharing it.
+- [Inspect a media file](spec/capabilities/media/probe/info.yaml) for codecs, frame rate, audio and subtitle tracks.
+- [Render a Lottie animation](spec/capabilities/animation/render/frames.yaml) as a ZIP of numbered PNG frames.
+
 ## How it works
 
 - **Local processing.** CreativeWorkshop edits files on your computer. Check your AI assistant's privacy settings before sharing sensitive files with it.
