@@ -16,7 +16,7 @@ RESERVED = {"con", "prn", "aux", "nul", *(f"{port}{n}" for port in ("com", "lpt"
 PAPERS = {"a4": (210, 297), "letter": (215.9, 279.4)}
 
 
-def _rows(text):
+def _rows(text, templates):
     """The list as dictionaries. A plain list of links has one column without a heading."""
     lines = [line for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n") if line.strip()]
     if not lines:
@@ -25,8 +25,11 @@ def _rows(text):
     mark = max(",;\t", key=first.count)
     if not first.count(mark) or re.match(r"\s*(https?://|WIFI:|mailto:|tel:)", first, re.I):
         lone = first.strip().strip('"').lower()
-        named = lone in ("text", "url", "link", "code", "number", "id")
-        return [lone if named else "text"], [{(lone if named else "text"): line.strip()} for line in lines[1 if named else 0:]]
+        named = lone in ("text", "url", "link", "code", "number", "id") or "{" + lone + "}" in templates.lower()
+        column = lone if named else "text"
+        # Use a single field, even when a bare URL contains commas.
+        values = csv.reader(lines[int(named):], delimiter="\t", strict=True)
+        return [column], [{column: row[0].strip()} for row in values]
     reader = csv.reader(io.StringIO("\n".join(lines)), delimiter=mark, strict=True)
     head = [name.strip() for name in next(reader)]
     if len(set(head)) < len(head) or not all(head):
@@ -67,7 +70,7 @@ def _column(head, *wanted):
 
 
 def write(text, s, out_dir):
-    head, rows = _rows(text)
+    head, rows = _rows(text, str(s.get("content", "")) + " " + str(s.get("label", "")))
     if not rows:
         raise ValueError("the list has headings but no rows")
     if len(rows) > MOST:

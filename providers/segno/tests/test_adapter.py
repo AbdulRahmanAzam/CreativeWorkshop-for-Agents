@@ -151,6 +151,12 @@ class BatchTests(unittest.TestCase):
                 with self.subTest(text=text, encoding=encoding):
                     self.assertEqual([row["content"] for row in self.codes(text, encoding)[0]], wanted)
 
+    def test_single_column_template_and_quoted_link(self):
+        listed, _ = self.codes("table\n1\n2\n", content="table-{Table}")
+        self.assertEqual([row["content"] for row in listed], ["table-1", "table-2"])
+        listed, _ = self.codes('url\n"https://menu.example/?a=1,2"\n')
+        self.assertEqual(listed[0]["content"], "https://menu.example/?a=1,2")
+
     def test_names_that_repeat_or_are_not_allowed(self):
         listed, props = self.codes("name,url\nA/B,x\na b,y\na-b,y\ncon,z\nMüller,q\n,r\n")
         self.assertEqual([row["file"] for row in listed],
