@@ -641,7 +641,7 @@ def accessibility_contrast_grid(params):
         raise ValueError(f"a grid needs 2 to 40 different colours, and this palette has {len(colors)}")
     values = [Color(code) for code in colors]
     pairs, cell, side, top = [], 96, 190, 96
-    width, height = side + cell * len(colors), top + cell * len(colors) + 44
+    width, height = side + cell * len(colors), top + cell * len(colors) + 58
     svg = ET.Element("svg", xmlns="http://www.w3.org/2000/svg", width=str(width), height=str(height),
                      viewBox=f"0 0 {width} {height}", attrib={"font-family": "DejaVu Sans, Segoe UI, Arial, sans-serif"})
     ET.SubElement(svg, "title").text = f"Contrast of {len(colors)} colours"
@@ -685,8 +685,9 @@ def accessibility_contrast_grid(params):
             ET.SubElement(tile, "rect", x=str(x + 12), y=str(y + 60), width=str(cell - 24), height="22", rx="11", fill="#ffffff")
             mark = {"strict": "AAA", "text": "AA", "large-text": "large", "none": "no"}[grade]
             ET.SubElement(tile, "text", x=str(x + cell / 2), y=str(y + 75), fill="#222222",
-                          attrib={"font-size": "12", "text-anchor": "middle"}).text = f"{shown:.1f} {mark}" if shown >= 10 else f"{shown:g} {mark}"
-    write(16, height - 16, "AAA: all text.  AA: ordinary text.  large: headings from 24 px, icons and borders.  no: decoration only.", 12)
+                          attrib={"font-size": "12", "text-anchor": "middle"}).text = f"{shown:g} {mark}"
+    write(16, height - 34, "AAA for all text. AA for ordinary text.", 12)
+    write(16, height - 16, "Large for 24 px headings, icons and borders. No for decoration.", 11)
     path = os.path.join(params["output_dir"], "contrast-grid.svg")
     ET.indent(svg)
     ET.ElementTree(svg).write(path, encoding="utf-8")

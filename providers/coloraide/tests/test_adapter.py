@@ -509,6 +509,8 @@ class Adapter(unittest.TestCase):
 
     def test_contrast_grid_samples_use_the_right_colours(self):
         svg, _ = self.grid(["#123456", "#fedcba"], add_black_and_white=False)
+        legend = [node for node in svg if node.tag.endswith("text") and float(node.get("y")) > 288]
+        self.assertEqual(len({node.get("y") for node in legend}), 2)
         tile = next(group for group in svg.iter("{http://www.w3.org/2000/svg}g") if group.get("id") == "pair-1-2")
         self.assertEqual((tile[1].get("fill"), tile[0].get("fill")), ("#123456", "#fedcba"))      # row is text, column behind
         self.assertGreater(float(tile[0].get("x")), 190 + 96)
