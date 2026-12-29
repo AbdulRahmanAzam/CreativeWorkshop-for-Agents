@@ -634,7 +634,7 @@ def audio_master_eq(inp, s, out_dir):
 
 def audio_master_limit(inp, s, out_dir):
     ceiling = max(0.0625, min(1.0, 10.0 ** (float(s.get("ceiling_db", -1.0)) / 20.0)))
-    return {"audio": _audio_filter(inp, f"alimiter=limit={ceiling:.5f}:level=disabled", out_dir)}
+    return {"audio": _audio_filter(inp, f"alimiter=limit={ceiling:.5f}:level=disabled:latency=1", out_dir)}
 
 
 def audio_master_normalize(inp, s, out_dir):

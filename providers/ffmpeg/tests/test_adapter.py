@@ -2641,6 +2641,18 @@ class FFmpegAdapterTests(unittest.TestCase):
         audio = self.invoke("audio.synthesize.tone@1", "spec", spec)["result"]["outputs"]["audio"]
         self.assertAlmostEqual(audio["props"]["duration"], 0.5, delta=0.05)
 
+    def test_limit_keeps_the_sound_in_time(self):
+        beep = os.path.join(self.tmp, "peak.wav")
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i",
+                        "sine=500:r=48000:d=0.5,volume=8,adelay=500,apad=whole_dur=1.5", "-c:a", "pcm_s16le", beep], check=True)
+        out = self.invoke("audio.master.limit@1", "audio", beep, {"ceiling_db": -6})["result"]["outputs"]["audio"]["path"]
+        with wave.open(out) as f:
+            self.assertEqual(f.getnframes(), 72000)
+            sound = array.array("h", f.readframes(f.getnframes()))
+        start = next(i for i, value in enumerate(sound) if abs(value) > 1600)
+        self.assertAlmostEqual(start / 48000, 0.5, delta=0.001)
+        self.assertLessEqual(max(map(abs, sound)), 16500)  # -6 dB
+
     def test_times_past_the_end_are_rejected(self):
         for cap, port, path, settings in (
                 ("audio.edit.trim@1", "audio", self.audio, {"start": 5, "end": 0}),
