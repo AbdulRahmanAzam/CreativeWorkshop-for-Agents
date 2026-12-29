@@ -1558,7 +1558,8 @@ def video_restore_clean_up(inp, s, out_dir):
 
 
 def video_stabilize_deshake(inp, s, out_dir):
-    rx, ry = int(s.get("rx", 16)), int(s.get("ry", 16))
+    # FFmpeg only takes multiples of 16. The next one up still searches as far as was asked.
+    rx, ry = (-(-int(s.get(name, 16)) // 16) * 16 for name in ("rx", "ry"))
     out = os.path.join(out_dir, "video.mp4")
     _run(["-i", inp, "-vf", f"deshake=rx={rx}:ry={ry}"] + _video_encode_args() + [out])
     return {"video": _video_out(out, "mp4")}

@@ -2848,6 +2848,17 @@ class FFmpegAdapterTests(unittest.TestCase):
             props = res["result"]["outputs"]["video"]["props"]
             self.assertEqual((props["width"], props["height"]), (160, 120), cap)
 
+    def test_deshake_takes_every_search_radius_of_its_contract(self):
+        from unittest.mock import patch
+
+        for rx, ry, used in ((0, 64, "rx=0:ry=64"), (1, 16, "rx=16:ry=16"), (24, 5, "rx=32:ry=16"), (63, 48, "rx=64:ry=48")):
+            with self.subTest(rx=rx, ry=ry):
+                reply = self.invoke("video.stabilize.deshake@1", "video", self.video, {"rx": rx, "ry": ry})
+                self.assertIn("result", reply, reply)
+                with patch.object(adapter, "_run", side_effect=InterruptedError) as run, self.assertRaises(InterruptedError):
+                    adapter.video_stabilize_deshake(self.video, {"rx": rx, "ry": ry}, self.tmp)
+                self.assertIn(f"deshake={used}", run.call_args[0][0])
+
     def test_cut_out_past_the_end_is_an_error(self):
         res = self.invoke("video.timeline.cut-out@1", "video", self.video, {"start": 5, "end": 6})
         self.assertIn("past the end", res["error"]["message"])
