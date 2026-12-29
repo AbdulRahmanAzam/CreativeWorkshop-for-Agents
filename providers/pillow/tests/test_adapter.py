@@ -465,6 +465,7 @@ class Adapter(unittest.TestCase):
                  "adjust.invert": {}, "adjust.grayscale": {}, "adjust.posterize": {"bits": 4}, "adjust.auto-enhance": {},
                  "adjust.brightness-contrast": {}, "adjust.curves": {}, "adjust.hue-saturation": {}, "adjust.levels": {}, "adjust.threshold": {},
                  "adjust.tint": {}, "adjust.white-balance": {}, "filter.blur": {"radius": 2}, "filter.sharpen": {}, "filter.pixelate": {},
+                 "filter.glitch": {},
                  "filter.vignette": {}, "color.convert-profile": {"target": "lab"}, "composite.border": {}, "composite.blend": {},
                  "composite.grid": {}, "composite.mask": {}, "composite.overlay": {}, "composite.text": {}, "composite.watermark": {}}
         for name, settings in edits.items():
@@ -1336,6 +1337,136 @@ class Adapter(unittest.TestCase):
             self.assertEqual(im.getpixel((5, 5))[:3], (255, 0, 0))
             self.assertAlmostEqual(im.getpixel((5, 5))[3], 128, delta=1)
             self.assertEqual(im.getpixel((35, 5))[3], 0)
+
+    def glitch_all(self, *jobs):
+        """Run (picture, settings) pairs through one process, as starting it takes most of the time."""
+        requests = []
+        for image, settings in jobs:
+            folder = tempfile.mkdtemp(dir=self.dir)
+            path = os.path.join(folder, "in.png")
+            image.save(path)
+            requests.append({"method": "invoke", "params": {
+                "capability": "image.filter.glitch", "settings": settings,
+                "inputs": {"image": {"path": path, "format": "png"}}, "output_dir": folder}})
+        replies = self.call(*requests)
+        self.assertEqual(len(replies), len(jobs))
+        for reply in replies:
+            self.assertIn("result", reply, reply)
+        return [_open_copy(reply["result"]["outputs"]["image"]["path"]) for reply in replies]
+
+    def glitch(self, image, **settings):
+        return self.glitch_all((image, settings))[0]
+
+    def test_glitch_slices_move_whole_rows_and_lose_nothing(self):
+        ramp = Image.linear_gradient("L").rotate(90).resize((200, 120)).convert("RGB")
+        for strength in (0.2, 1):
+            with self.subTest(strength=strength):
+                out = self.glitch(ramp, strength=strength, color_split=0)
+                moved = 0
+                for y in range(120):
+                    before = [ramp.getpixel((x, y)) for x in range(200)]
+                    after = [out.getpixel((x, y)) for x in range(200)]
+                    reach = round(200 * 0.3 * strength)
+                    shifts = [by for by in range(-reach, reach + 1) if after == before[-by:] + before[:-by]]
+                    self.assertTrue(shifts, f"row {y} is not the same row moved sideways")
+                    moved += after != before
+                self.assertGreater(moved, 12)
+                self.assertLess(moved, 120)
+
+    def test_glitch_repeats_for_a_seed_and_changes_with_it(self):
+        photo = Image.effect_noise((120, 90), 80).convert("RGB")
+        first, again, other = self.glitch_all(*((photo, {"seed": seed}) for seed in (7, 7, 8)))
+        self.assertEqual(first.tobytes(), again.tobytes())
+        self.assertNotEqual(first.tobytes(), other.tobytes())
+
+    def test_glitch_at_nothing_returns_the_same_pixels(self):
+        photo = Image.effect_noise((60, 40), 80).convert("RGB")
+        cutout = photo.convert("RGBA")
+        cutout.putalpha(Image.linear_gradient("L").resize((60, 40)))
+        jobs = [(image, {"style": style, "strength": 0, "color_split": 0})
+                for image in (photo, cutout) for style in ("slices", "trail")]
+        for (image, settings), out in zip(jobs, self.glitch_all(*jobs)):
+            with self.subTest(mode=image.mode, style=settings["style"]):
+                self.assertEqual((out.mode, out.size), (image.mode, image.size))
+                for x, y in ((30, 5), (10, 20), (59, 39)):
+                    self.assertEqual(out.getpixel((x, y)), image.getpixel((x, y)))
+
+    def test_glitch_trail_goes_behind_the_part_in_each_direction(self):
+        picture = Image.new("RGB", (100, 100), "white")
+        picture.paste("red", (40, 40, 60, 60))
+        picture.paste("blue", (48, 48, 52, 52))
+        directions = {
+            "left": (-1, 0), "right": (1, 0), "up": (0, -1), "down": (0, 1),
+            "up-left": (-1, -1), "up-right": (1, -1), "down-left": (-1, 1), "down-right": (1, 1),
+        }
+        settings = {"style": "trail", "box": "40,40,20,20", "copies": 2, "strength": 1, "color_split": 0}
+        results = self.glitch_all(*((picture, {**settings, "direction": direction}) for direction in directions))
+        for (direction, (across, down)), out in zip(directions.items(), results):
+            with self.subTest(direction=direction):
+                self.assertEqual(out.crop((40, 40, 60, 60)).tobytes(), picture.crop((40, 40, 60, 60)).tobytes())
+                for far in (20, 40):        # both copies show their middle
+                    self.assertEqual(out.getpixel((50 + across * far, 50 + down * far)), (0, 0, 255))
+                self.assertEqual(out.getpixel((50 - across * 20, 50 - down * 20)), (255, 255, 255))
+
+    def test_glitch_trail_follows_the_visible_part_of_a_cutout(self):
+        cutout = Image.new("RGBA", (100, 60), (0, 255, 0, 0))       # green, but invisible
+        cutout.paste((200, 40, 40, 128), (5, 20, 15, 30))
+        out = self.glitch(cutout, style="trail", copies=2, strength=1, direction="right", color_split=0)
+        for x in (10, 30, 50):
+            pixel = out.getpixel((x, 25))
+            self.assertAlmostEqual(pixel[3], 128, delta=1)          # soft pixels are not laid over themselves
+            self.assertAlmostEqual(pixel[0], 200, delta=2)
+        self.assertEqual(out.getpixel((70, 25))[3], 0)
+        self.assertEqual(out.getpixel((20, 25))[3], 0)
+
+    def test_glitch_colours_drift_apart_without_showing_hidden_ones(self):
+        line = Image.new("RGB", (100, 10), "black")
+        line.paste("white", (50, 0, 52, 10))
+        out = self.glitch(line, strength=0, color_split=5)
+        self.assertEqual([out.getpixel((x, 5)) for x in (45, 50, 55)], [(255, 0, 0), (0, 255, 0), (0, 0, 255)])
+        flat = self.glitch(Image.new("RGB", (100, 10), (90, 120, 150)), strength=0, color_split=10)
+        self.assertEqual(flat.getcolors(), [(1000, (90, 120, 150))])        # no gap at the edges
+
+        cutout = Image.new("RGBA", (100, 10), (255, 255, 255, 0))           # white, but invisible
+        cutout.paste((255, 255, 255, 255), (50, 0, 52, 10))
+        out = self.glitch(cutout, strength=0, color_split=5)
+        self.assertEqual([out.getpixel((x, 5)) for x in (45, 50, 55)],
+                         [(255, 0, 0, 255), (0, 255, 0, 255), (0, 0, 255, 255)])
+        self.assertEqual(out.getpixel((20, 5))[3], 0)
+
+    def test_glitch_accepts_every_kind_of_picture_and_tiny_ones(self):
+        photo = Image.linear_gradient("L").resize((40, 30))
+        images = [photo.convert(mode) for mode in ("1", "L", "LA", "P", "RGB", "RGBA")]
+        images.append(photo.convert("I").point(lambda value: value * 257).convert("I;16"))
+        jobs = [(image, {"style": style}) for image in images for style in ("slices", "trail")]
+        for (image, settings), out in zip(jobs, self.glitch_all(*jobs)):
+            with self.subTest(mode=image.mode, style=settings["style"]):
+                self.assertEqual(out.size, (40, 30))
+                self.assertEqual(out.mode, "RGBA" if image.mode in ("LA", "RGBA") else "RGB")
+        jobs = [(Image.new("RGB", size, "red"), {"style": style, "strength": 1, "color_split": 10})
+                for size in ((1, 1), (1, 9), (9, 1), (2, 3)) for style in ("slices", "trail")]
+        for (image, settings), out in zip(jobs, self.glitch_all(*jobs)):
+            with self.subTest(size=image.size, style=settings["style"]):
+                self.assertEqual(out.getcolors(), [(image.width * image.height, (255, 0, 0))])
+
+    def test_glitch_keeps_an_rgb_profile_and_drops_a_grey_one(self):
+        srgb = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+        grey = srgb[:16] + b"GRAY" + srgb[20:]
+        for mode, profile, kept in (("RGB", srgb, True), ("L", grey, False)):
+            for settings in ({}, {"style": "trail", "color_split": 0}):
+                with self.subTest(mode=mode, settings=settings):
+                    path = os.path.join(self.dir, "profiled.png")
+                    Image.new(mode, (40, 30)).save(path, icc_profile=profile)
+                    out = self.invoke("image.filter.glitch", settings, path)["result"]["outputs"]["image"]["path"]
+                    self.assertEqual("icc_profile" in _open_copy(out).info, kept)
+
+    def test_glitch_refuses_animations_and_boxes_outside_the_picture(self):
+        path = os.path.join(self.dir, "moving.gif")
+        Image.new("RGB", (20, 20), "red").save(path, save_all=True, append_images=[Image.new("RGB", (20, 20), "blue")])
+        self.assertIn("single-frame", self.invoke("image.filter.glitch", {}, path)["error"]["message"])
+        for box, reason in (("500,500,10,10", "does not overlap"), ("1,2,3", "four whole numbers")):
+            reply = self.invoke("image.filter.glitch", {"style": "trail", "box": box})
+            self.assertIn(reason, reply["error"]["message"])
 
     def test_animation_frames_of_another_shape_are_not_stretched(self):
         path = os.path.join(self.dir, "mixed.zip")

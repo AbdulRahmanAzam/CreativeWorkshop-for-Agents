@@ -7,6 +7,7 @@ import io
 import json
 import math
 import os
+import random
 import re
 import struct
 import sys
@@ -178,18 +179,24 @@ GRAVITY = {
 }
 
 
+def _read_box(box, size):
+    """The left, top, right and bottom of a box written as x,y,width,height, cut to the picture."""
+    width, height = size
+    try:
+        x, y, w, h = (int(part) for part in str(box).split(","))
+    except ValueError:
+        raise ValueError("box must be four whole numbers: x,y,width,height") from None
+    left, top = max(0, min(x, width)), max(0, min(y, height))
+    right, bottom = max(0, min(x + w, width)), max(0, min(y + h, height))
+    if right <= left or bottom <= top:
+        raise ValueError(f"box {box!r} does not overlap the {width}x{height} image")
+    return left, top, right, bottom
+
+
 def crop(image, s):
     width, height = image.size
     if s.get("box"):
-        try:
-            x, y, w, h = (int(part) for part in str(s["box"]).split(","))
-        except ValueError:
-            raise ValueError("box must be four whole numbers: x,y,width,height") from None
-        left, top = max(0, min(x, width)), max(0, min(y, height))
-        right, bottom = max(0, min(x + w, width)), max(0, min(y + h, height))
-        if right <= left or bottom <= top:
-            raise ValueError(f"box {s['box']!r} does not overlap the {width}x{height} image")
-        return image.crop((left, top, right, bottom))
+        return image.crop(_read_box(s["box"], image.size))
     ratio = float(s.get("aspect", 1))
     if ratio <= 0:
         raise ValueError("aspect must be positive, such as 1 for a square")
@@ -516,6 +523,80 @@ def pixelate(image, s):
     elif image.mode in ("P", "1"):     # these can only be sampled, not averaged
         image = image.convert("RGB" if image.mode == "P" else "L")
     return image.resize(small, Image.Resampling.BOX).resize(image.size, Image.Resampling.NEAREST)
+
+
+def _glitch_slices(image, strength, seed):
+    """Move strips of random height sideways. What leaves on one side comes back on the other."""
+    chance = random.Random(seed)
+    result = image.copy()
+    top = 0
+    while top < image.height:
+        bottom = min(image.height, top + max(1, round(image.height * chance.uniform(0.01, 0.12))))
+        moves = chance.random() < 0.35 + 0.4 * strength
+        by = round(image.width * 0.3 * strength * chance.uniform(-1, 1))
+        if moves and by:
+            strip = image.crop((0, top, image.width, bottom))
+            result.paste(ImageChops.offset(strip, by, 0), (0, top))
+        top = bottom
+    return result
+
+
+def _glitch_trail(image, strength, box, copies, direction):
+    """Leave copies of one part behind it, the farthest at the back and the part itself in front."""
+    rgba = image.convert("RGBA")
+    if box:
+        left, top, right, bottom = _read_box(box, image.size)
+    else:
+        w, h = image.size
+        visible = rgba.getchannel("A").getbbox() if _has_alpha(image) else None
+        left, top, right, bottom = visible or (w // 4, h // 4, max(w // 4 + 1, w * 3 // 4), max(h // 4 + 1, h * 3 // 4))
+    part = rgba.crop((left, top, right, bottom))
+    across = ("right" in direction) - ("left" in direction)
+    down = ("down" in direction) - ("up" in direction)
+    # Lift the part out first, so its soft edges are not laid over themselves.
+    rgba.paste((0, 0, 0, 0), (left, top, right, bottom))
+    steps = [0.4 * strength * copy / copies for copy in range(copies, -1, -1)]
+    # On a small picture several copies can land on the same pixels: draw those once.
+    for x, y in dict.fromkeys((round(across * far * image.width), round(down * far * image.height)) for far in steps):
+        layer = Image.new("RGBA", image.size)
+        layer.paste(part, (left + x, top + y))
+        rgba.alpha_composite(layer)
+    return rgba if _has_alpha(image) else rgba.convert("RGB")
+
+
+def _slide(channel, by):
+    """Move one colour channel sideways and fill the gap with the pixels at its edge."""
+    width, height = channel.size
+    moved = ImageChops.offset(channel, by, 0)
+    edge = 0 if by > 0 else width - 1
+    gap = min(abs(by), width)
+    filling = channel.crop((edge, 0, edge + 1, height)).resize((gap, height), Image.Resampling.NEAREST)
+    moved.paste(filling, (0 if by > 0 else width - gap, 0))
+    return moved
+
+
+def _split_colors(image, by):
+    """Move red to the left and blue to the right, and show each wherever it lands."""
+    if image.mode != "RGBA":
+        red, green, blue = image.split()
+        return Image.merge("RGB", (_slide(red, -by), green, _slide(blue, by)))
+    # Weigh the colours by their visibility, or colours hidden under transparent pixels would show.
+    red, green, blue, alpha = image.convert("RGBa").split()
+    shown = ImageChops.lighter(alpha, ImageChops.lighter(_slide(alpha, -by), _slide(alpha, by)))
+    return Image.merge("RGBa", (_slide(red, -by), green, _slide(blue, by), shown)).convert("RGBA")
+
+
+def glitch(image, s):
+    strength = s.get("strength", 0.5)
+    image = image.convert("RGBA" if _has_alpha(image) else "RGB")
+    if s.get("style", "slices") == "trail":
+        result = _glitch_trail(image, strength, s.get("box", ""), s.get("copies", 5), s.get("direction", "down-right"))
+    else:
+        result = _glitch_slices(image, strength, s.get("seed", 1))
+    by = round(image.width * s.get("color_split", 1) / 100)
+    result = _split_colors(result, by) if by else result
+    result.info.pop("icc_profile", None)    # one for grey pictures no longer fits; invoke() puts an RGB one back
+    return result
 
 
 def vignette(image, s):
@@ -1557,6 +1638,7 @@ IMAGE_TO_IMAGE = {
     "image.filter.blur": blur,
     "image.filter.sharpen": sharpen,
     "image.filter.pixelate": pixelate,
+    "image.filter.glitch": glitch,
     "image.filter.vignette": vignette,
     "image.color.convert-profile": convert_profile,
     "image.composite.border": border,
@@ -1646,7 +1728,7 @@ def invoke(params):
 
     if capability not in IMAGE_TO_IMAGE and capability not in SPECIAL:
         raise LookupError(capability)
-    single_frame = (capability in ("image.format.convert", "animation.sprite.unpack")
+    single_frame = (capability in ("image.format.convert", "image.filter.glitch", "animation.sprite.unpack")
                     or capability.startswith("image.geometry."))
     image = _open(params["inputs"]["image"], require_single_frame=single_frame)
     source_format = (image.format or "").lower()
