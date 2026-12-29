@@ -47,8 +47,10 @@ def print_sheet(image, s):
         return round(mm / INCH * dpi)
 
     size = (px(photo[0]), px(photo[1]))
-    if max(size) < 2:
+    if min(size) < 2:
         raise ValueError("the photo would be smaller than two pixels. Give the size in millimetres")
+    if copies > 500:
+        raise ValueError("more than 500 photos would fit. Choose a larger photo or set copies to 500 or fewer")
     focus = {"top": 0.0, "center": 0.5, "bottom": 1.0}[str(s.get("keep", "center"))]
     if image.has_transparency_data:
         rgba = image.convert("RGBA")

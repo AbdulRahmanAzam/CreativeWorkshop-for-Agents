@@ -1924,6 +1924,8 @@ class Adapter(unittest.TestCase):
         self.assertIn("holds 6", self.sheet(red, copies=20)[0])
         self.assertIn("does not fit", self.sheet(red, width=400, height=400)[0])
         self.assertIn("both", self.sheet(red, width=40)[0])
+        self.assertIn("two pixels", self.sheet(red, width=0.01, height=20, copies=1)[0])
+        self.assertIn("500", self.sheet(red, width=1, height=1, gap=0)[0])
 
     def test_print_sheet_crops_without_stretching(self):
         tall = Image.new("RGB", (350, 900), "white")

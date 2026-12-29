@@ -10,7 +10,7 @@ settings:
   width: { type: number, minimum: 0, maximum: 500, default: 0, description: "your own width in millimetres, together with height; 0 uses size" }
   height: { type: number, minimum: 0, maximum: 500, default: 0, description: "your own height in millimetres, together with width; 0 uses size" }
   paper: { type: string, enum: [10x15cm, 4x6in, 13x18cm, 5x7in, a4, letter], default: 10x15cm, description: "turned by itself when more photos fit that way" }
-  copies: { type: integer, minimum: 0, maximum: 500, default: 0, description: "how many photos; 0 fills the sheet" }
+  copies: { type: integer, minimum: 0, maximum: 500, default: 0, description: "how many photos; 0 fills the sheet if at most 500 fit" }
   gap: { type: number, minimum: 0, maximum: 50, default: 3, description: "space between the photos in millimetres" }
   margin: { type: number, minimum: 0, maximum: 50, default: 4, description: "edge that the printer cannot reach, in millimetres; cut marks need at least 3.7" }
   keep: { type: string, enum: [top, center, bottom], default: center, description: "the part of a tall photo that stays when it is cropped" }
