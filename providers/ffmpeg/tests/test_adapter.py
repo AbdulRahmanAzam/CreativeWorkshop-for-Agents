@@ -2097,6 +2097,31 @@ class FFmpegAdapterTests(unittest.TestCase):
         res = self.invoke("audio.edit.remove-silence@1", "audio", self.audio, {"min_duration": 1})
         self.assertAlmostEqual(res["result"]["outputs"]["audio"]["props"]["duration"], 2, delta=0.02)
 
+    def test_waveform_uses_the_colour_asked_for(self):
+        def drawn(color):
+            out = self.invoke("audio.analyze.waveform@1", "audio", self.audio, {"color": color} if color else {})
+            path = out["result"]["outputs"]["image"]["path"]
+            pixels = subprocess.check_output([FFMPEG, "-v", "error", "-i", path, "-f", "rawvideo", "-pix_fmt", "rgba", "-"])
+            solid = [pixels[i:i + 3] for i in range(0, len(pixels), 4) if pixels[i + 3] == 255]
+            return max(set(solid), key=solid.count).hex()
+        for color, rgb in (("#ff0000", "ff0000"), ("#f00", "ff0000"), ("0a8", "00aa88"), (None, "7c5cff")):
+            with self.subTest(color=color):
+                self.assertEqual(drawn(color), rgb)
+        for color in ("red", "#ff00", ""):
+            with self.subTest(color=color):
+                error = self.invoke("audio.analyze.waveform@1", "audio", self.audio, {"color": color})["error"]
+                self.assertIn("color must be a hex colour", error["message"])
+
+    def test_text_overlay_knows_short_hex_colours(self):
+        def pictures(color, box):
+            out = self.invoke("video.composite.text-overlay@1", "video", self.video,
+                              {"text": "Hi", "color": color, "box_color": box})
+            self.assertIn("result", out, out)
+            return subprocess.check_output([FFMPEG, "-v", "error", "-i", out["result"]["outputs"]["video"]["path"],
+                                            "-map", "0:v", "-frames:v", "3", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+        self.assertEqual(pictures("#f0a", "#0c4@0.5"), pictures("#ff00aa", "#00cc44@0.5"))
+        self.assertNotEqual(pictures("#f0a", ""), pictures("white", ""))
+
     def test_scopes_luma_keeps_horizontal_position_and_channel_levels(self):
         import color_scopes as scopes
         pixels = bytes([0, 0, 0, 255, 255, 255, 255, 0, 0] * 2)

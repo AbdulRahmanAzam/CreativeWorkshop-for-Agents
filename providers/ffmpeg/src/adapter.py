@@ -439,9 +439,7 @@ def audio_analyze_spectrogram(inp, s, out_dir):
 
 def audio_analyze_waveform(inp, s, out_dir):
     w, h = int(s.get("width", 800)), int(s.get("height", 240))
-    color = str(s.get("color", "#7C5CFF")).strip().lstrip("#")
-    if not re.fullmatch(r"[0-9a-fA-F]{6}", color):
-        color = "7C5CFF"
+    color = _hex(s.get("color", "#7C5CFF"), "color")
     out = os.path.join(out_dir, "waveform.png")
     _run(["-i", inp, "-lavfi", f"showwavespic=s={w}x{h}:colors=0x{color}", "-frames:v", "1", out])
     return {"image": {"path": out, "format": "png", "props": _png_props(out)}}
@@ -2443,8 +2441,8 @@ def video_composite_text_overlay(inp, s, out_dir):
     # FFmpeg would draw a Windows line break as two
     text = re.sub("\r\n|[\r\v\f\x85\u2028\u2029]", "\n", str(s.get("text", "Sample Title")))
     size = int(s.get("font_size", 28))
-    color = str(s.get("color", "white")).strip() or "white"
-    box_color = str(s.get("box_color", "black@0.5")).strip()
+    color = _long_hex(str(s.get("color", "white")).strip()) or "white"
+    box_color = _long_hex(str(s.get("box_color", "black@0.5")).strip())
     pos = s.get("position", "bottom")
     m = int(s.get("margin", 16))
     info = _probe(inp)
@@ -2935,8 +2933,14 @@ def video_composite_green_screen(inp, s, out_dir, background=None):
 CAPTION_FONT = "Poppins ExtraBold"
 
 
+def _long_hex(value):
+    """FFmpeg does not know that #f00 is short for #ff0000."""
+    return re.sub(r"^#([0-9a-fA-F])([0-9a-fA-F])([0-9a-fA-F])(?=@|$)", r"#\1\1\2\2\3\3", value)
+
+
 def _hex(value, name):
     value = str(value).strip().lstrip("#")
+    value = _long_hex(f"#{value}")[1:]
     if not re.fullmatch(r"[0-9a-fA-F]{6}", value):
         raise ValueError(f"{name} must be a hex colour such as #FFD400")
     return value.upper()
