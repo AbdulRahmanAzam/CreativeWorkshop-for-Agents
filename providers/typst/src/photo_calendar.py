@@ -72,13 +72,13 @@ def _events(text, year, months):
             if m != month or not (yearly or born == y):
                 continue
             try:
-                datetime.date(y, month, day)
+                occurrence = datetime.date(y, month, day).day
             except ValueError:
-                if (month, day) != (2, 29):
+                if not yearly or (month, day) != (2, 29):
                     raise ValueError(f"row {number} of the events has a date that does not exist: {cells[0]}") from None
-                day = 28                # a birthday on a leap day
+                occurrence = 28         # keep the original day for the next leap year
             age = f" ({y - born})" if born and len(cells) > 2 and cells[2].lower() == "birthday" and y > born else ""
-            found.setdefault((y, m, day), []).append(name + age)
+            found.setdefault((y, m, occurrence), []).append(name + age)
     return found
 
 
@@ -94,6 +94,8 @@ def write(photos, events, s, out_dir, undated):
     begins = {"auto": begins, "monday": 0, "sunday": 6, "saturday": 5}[str(s.get("week_starts", "auto"))]
     year, month, count = int(s.get("year", 0)) or datetime.date.today().year + 1, int(s.get("first_month", 1)), int(s.get("months", 12))
     months = [((year * 12 + month - 1 + n) // 12, (month - 1 + n) % 12 + 1) for n in range(count)]
+    if months[-1][0] > 9998:
+        raise ValueError("choose an earlier start so the calendar ends by December 9998")
     marked, weeks = _events(events, year, months), bool(s.get("week_numbers", False))
     width, height = PAPERS[str(s.get("paper", "a4"))]
     if str(s.get("orientation", "portrait")) == "landscape":

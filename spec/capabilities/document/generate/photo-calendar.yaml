@@ -19,4 +19,4 @@ settings:
   cover: { type: boolean, default: false, description: "add a first page with the first photo and the title" }
   title: { type: string, default: "", description: "words on the cover; empty shows the year" }
   accent: { type: string, default: "#b3261e", description: "colour of Sundays and events" }
-deterministic: true
+deterministic: false  # year 0 depends on the current date

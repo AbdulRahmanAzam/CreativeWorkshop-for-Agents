@@ -261,6 +261,10 @@ class CalendarTests(unittest.TestCase):
         self.assertEqual(self.calendar('date;name\n03-04;A "quoted" #name [x] \\\\ $1\n', year=2027, months=4)[1]["events"], 1)
         self.assertIn("row 2 of the events", self.calendar("date,name\n12.5.,x\n")[0])
         self.assertIn("does not exist", self.calendar("04-31,x\n", year=2027)[0])
+        leap = p._events("2000-02-29,Ada,birthday", 2027, [(2027, 2), (2028, 2)])
+        self.assertEqual(leap, {(2027, 2, 28): ["Ada (27)"], (2028, 2, 29): ["Ada (28)"]})
+        self.assertIn("does not exist", self.calendar("2027-02-29,x", year=2027)[0])
+        self.assertIn("earlier start", self.calendar(year=9998, months=36)[0])
 
     def test_photos_are_taken_in_the_order_of_their_numbers(self):
         import photo_calendar
