@@ -511,13 +511,14 @@ def format_papercraft(inp, s, out_dir):
     order = (shape.faces[:, :, None] == before[:, None, :]).argmax(axis=2)
     colors = colors[keep]
     skin = None if skin is None else np.take_along_axis(skin[keep], order, axis=1)
-    scale = float(s.get("size", 150)) / float(shape.extents.max())
     detail = int(s.get("detail", 300))
     if len(shape.faces) > detail:
         points, faces, colors = _simplify_for_paper(shape, colors, detail)
         picture = skin = None
     else:
         points, faces = np.asarray(shape.vertices), np.asarray(shape.faces)
+    # Simplification can move the outer vertices. Size the actual pattern.
+    scale = float(s.get("size", 150)) / float(np.ptp(points, axis=0).max())
     model = papercraft.Model((points - points.min(axis=0)) * scale, faces, colors, skin)
 
     paper, margin = papersheets.PAPER[str(s.get("paper", "a4"))], float(s.get("margin", 10))

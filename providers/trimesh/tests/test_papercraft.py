@@ -262,6 +262,11 @@ class PapercraftTests(unittest.TestCase):
         for color in ("1.000 0.000 0.000 rg", "0.000 0.000 1.000 rg"):
             self.assertIn(color, drawing)
 
+    def test_print_size_uses_the_simplified_mesh(self):
+        ball = self.save(trimesh.creation.icosphere(2), "small.stl")
+        _, _, props = self.make(ball, detail=20, size=150)
+        self.assertEqual(max(props["size_mm"]), 150)
+
     def test_an_inside_out_model_is_turned(self):
         box = trimesh.creation.box((1, 2, 3))
         right = self.make(self.save(box, "right.stl"))[2]
