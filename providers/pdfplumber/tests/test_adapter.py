@@ -237,6 +237,11 @@ class PdfplumberTests(unittest.TestCase):
                  "2 beginbfchar\n<41> <0627>\n<42> <062c>\nendbfchar\nendcmap end end")
         self.assertEqual(self.rows(self.write_pdf(f"{grid} {text}".encode(), letters=names.encode())), [[["ا", "ج"], ["", ""]]])
 
+        # Two ordinary glyphs can be closer than their height on opposite sides of the rule at x=150.
+        for note in ("0628", "0627062C"):
+            nearby = f"BT /F1 9 Tf /Span<</ActualText<FEFF{note}>>>BDC 143 140 Td <41> Tj 9 0 Td <42> Tj EMC ET"
+            self.assertEqual(self.rows(self.write_pdf(f"{grid} {nearby}".encode(), letters=names.encode())), [[["ا", "ج"], ["", ""]]])
+
     def test_english_words_in_brackets_stay_together(self):
         self.assertEqual(self.seen(["Word (2019) ریدم", "5"]), [["مدیر Word (2019)", "5"]])
 

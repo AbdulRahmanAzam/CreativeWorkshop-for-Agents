@@ -81,6 +81,9 @@ class _LetterReader(library_page.PDFPageAggregatorWithMarkedContent):
             return
         shapes = item._objs[start:]
         if shapes and all(isinstance(shape, LTChar) for shape in shapes) and _touching(shapes):
+            # A span can repeat the decoded letters across a cell boundary. Keep their individual positions.
+            if len(shapes) > 1 and "".join(shape.get_text() for shape in shapes) == text:
+                return
             sideways = abs(shapes[0].matrix[1]) > abs(shapes[0].matrix[0])
             char = max(shapes, key=lambda shape: shape.height if sideways else shape.width)
             char._text = text
@@ -100,7 +103,8 @@ def _usable(note):
 def _touching(shapes):
     """Whether shapes can be parts of one letter. A note can also be about letters in several cells."""
     return all(
-        max(shape.x0 - other.x1, other.x0 - shape.x1, shape.y0 - other.y1, other.y0 - shape.y1) < max(shape.width, shape.height)
+        max(shape.x0 - other.x1, other.x0 - shape.x1, shape.y0 - other.y1, other.y0 - shape.y1)
+        < 0.15 * max(shape.width, shape.height)
         for shape, other in zip(shapes, shapes[1:]))
 
 
