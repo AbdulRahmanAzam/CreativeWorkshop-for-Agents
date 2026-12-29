@@ -1,4 +1,4 @@
-"""librosa provider: speaks provider-protocol@1 for musical beat, tempo, pitch and key analysis and for matching two recordings."""
+"""librosa provider: speaks provider-protocol@1 for musical beat, tempo, pitch and key analysis, for fitting music to a length and for matching two recordings."""
 import json
 import os
 import subprocess
@@ -15,6 +15,7 @@ import soundfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
 import melody_drums  # noqa: E402
+import fit_music  # noqa: E402
 import mic_sync  # noqa: E402
 
 PROVIDER = "librosa"
@@ -203,6 +204,7 @@ HANDLERS = {
     "audio.analyze.pitch": analyze_pitch,
     "audio.analyze.key": analyze_key,
     "audio.separate.melody-drums": separate_melody_drums,
+    "audio.edit.fit-length": fit_music.fit,
 }
 VIDEO_HANDLERS = {"video.audio.sync": mic_sync.sync}
 
@@ -245,7 +247,7 @@ def main():
                 resp = _error(rid, "protocol.unknown-method", f"unknown method {req.get('method')!r}", "use describe or invoke")
             else:
                 resp = {"jsonrpc": "2.0", "id": rid, "result": method(req.get("params") or {})}
-        except mic_sync.Stop as exc:
+        except (mic_sync.Stop, fit_music.Stop) as exc:
             resp = _error(rid, exc.code, str(exc), exc.fix)
         except LookupError as exc:
             resp = _error(rid, "provider.unsupported", f"librosa does not implement {exc}", "check machine.yaml bindings")
