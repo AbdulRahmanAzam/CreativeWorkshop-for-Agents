@@ -454,6 +454,23 @@ class PosterTests(unittest.TestCase):
                 found.append(([float(n) / mm for n in page.MediaBox[2:]], scale, x / mm, y / mm, words.decode()))
         return found
 
+    def test_poster_keeps_printable_annotations_without_form_fields(self):
+        source = os.path.join(self.tmp, "annotated.pdf")
+        with pikepdf.new() as pdf:
+            page = pdf.add_blank_page()
+            appearance = pdf.make_stream(b"1 0 0 rg 0 0 20 20 re f")
+            appearance.Type, appearance.Subtype = pikepdf.Name.XObject, pikepdf.Name.Form
+            appearance.BBox = [0, 0, 20, 20]
+            note = pikepdf.Dictionary(Type=pikepdf.Name.Annot, Subtype=pikepdf.Name.Square, F=4,
+                                      Rect=[40, 40, 60, 60], AP=pikepdf.Dictionary(N=appearance))
+            page.Annots = [pdf.make_indirect(note)]
+            pdf.save(source)
+        poster, _ = self.poster(source, columns=1)
+        with pikepdf.open(poster) as pdf:
+            design = pdf.pages[0].Resources.XObject.Page
+            self.assertIn(b" Do", design.read_bytes())
+            self.assertTrue(any(b"1 0 0 rg" in obj.read_bytes() for obj in design.Resources.XObject.values()))
+
     def test_sheets_continue_each_other_with_the_overlap(self):
         path, props = self.poster(self.page(), columns=3)
         sheets = self.sheets(path)

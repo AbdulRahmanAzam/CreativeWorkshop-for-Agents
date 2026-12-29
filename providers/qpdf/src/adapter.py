@@ -344,8 +344,8 @@ def poster(inp, s, out_dir):
         number = int(s.get("page", 1))
         if not 1 <= number <= len(pdf.pages):
             raise ValueError(f"page {number} does not exist, the PDF has {len(pdf.pages)}")
-        if pdf.Root.get("/AcroForm", {}).get("/Fields"):
-            pdf.flatten_annotations("all")
+        # A page can have visible annotations without any form fields.
+        pdf.flatten_annotations("all")
         props = sheets.write(pdf.pages[number - 1], s, out)
     return {"document": {"path": out, "format": "pdf", "props": {**props, "bytes": os.path.getsize(out)}}}
 
