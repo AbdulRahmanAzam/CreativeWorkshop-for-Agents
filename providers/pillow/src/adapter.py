@@ -1124,7 +1124,10 @@ def composite_mask(image, s):
     rgba = image.convert("RGBA")
     if mask_path:
         with Image.open(mask_path) as m_im:
-            mask = _to_8bit(ImageOps.exif_transpose(m_im)).convert("L").resize(rgba.size, Image.Resampling.LANCZOS)
+            mask = _to_8bit(ImageOps.exif_transpose(m_im))
+            if _has_alpha(mask):  # transparent parts of the mask hide the picture, whatever colour they store
+                mask = Image.alpha_composite(Image.new("RGBA", mask.size, "black"), mask.convert("RGBA"))
+            mask = mask.convert("L").resize(rgba.size, Image.Resampling.LANCZOS)
     else:
         mask = Image.new("L", rgba.size, 0)
         pad_x = max(1, rgba.width // 10)

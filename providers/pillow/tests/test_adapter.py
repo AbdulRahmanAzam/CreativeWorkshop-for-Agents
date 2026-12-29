@@ -746,6 +746,18 @@ class Adapter(unittest.TestCase):
                 alpha = _open_copy(out["result"]["outputs"]["image"]["path"]).getchannel("A")
                 self.assertEqual((alpha.getpixel((2, 10)), alpha.getpixel((15, 10))), (0, 255))
 
+    def test_mask_hides_where_the_mask_is_transparent(self):
+        photo = self.png("photo.png", Image.new("RGB", (30, 10), "red"))
+        shape = Image.new("RGBA", (30, 10), (255, 255, 255, 0))
+        shape.paste((255, 255, 255, 128), (10, 0, 20, 10))
+        shape.paste((255, 255, 255, 255), (20, 0, 30, 10))
+        for invert, expected in ((False, (0, 128, 255)), (True, (255, 127, 0))):
+            with self.subTest(invert=invert):
+                out = self.invoke("image.composite.mask@1", {"mask_path": self.png("shape.png", shape), "invert": invert}, photo)
+                alpha = _open_copy(out["result"]["outputs"]["image"]["path"]).getchannel("A")
+                for x, level in zip((3, 15, 27), expected):
+                    self.assertAlmostEqual(alpha.getpixel((x, 5)), level, delta=1)
+
     def test_histogram_palette_and_typeset_text(self):
         hist_out = self.invoke("image.analyze.histogram@1")["result"]["outputs"]["histogram"]
         with open(hist_out["path"], encoding="utf-8") as f:
