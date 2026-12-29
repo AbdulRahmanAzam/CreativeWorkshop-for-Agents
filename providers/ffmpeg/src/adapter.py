@@ -2259,6 +2259,18 @@ def audio_edit_split(inp, s, out_dir):
         args = ["-i", inp, "-vn", "-f", "segment", "-segment_time", f"{seg:.3f}", "-c:a", codec]
         if lossy:
             _encode_lossy(args, codec, "192k", pattern)
+        elif fmt == "flac":
+            # Cut straight to FLAC, every part keeps its place in the recording and has no length. Cut to WAV first.
+            args[-1] = _probe(inp)["wav_codec"]
+            _run(args + [os.path.join(stage, "part_%04d.wav")])
+            waves = sorted(name for name in os.listdir(stage) if name.endswith(".wav"))
+            for at in range(0, len(waves), 50):  # many files a run, within the command line limit of Windows
+                batch = waves[at:at + 50]
+                _run([arg for name in batch for arg in ("-i", name)] +
+                     [arg for n, name in enumerate(batch) for arg in ("-map", str(n), "-c:a", "flac", name[:-3] + "flac")],
+                     cwd=stage)
+            for name in waves:
+                os.remove(os.path.join(stage, name))
         else:
             _run(args + [pattern])
         out = os.path.join(out_dir, "audio-parts.zip")

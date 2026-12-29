@@ -896,6 +896,27 @@ class FFmpegAdapterTests(unittest.TestCase):
                                                     "-af", f"pan=mono|c0=c{count-1}", "-f", "u8", "-"])
                     self.assertGreater(max(rear) - min(rear), 30)
 
+    def test_split_flac_parts_start_at_zero_and_know_their_length(self):
+        tone = os.path.join(self.tmp, "to-split.wav")
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "sine=r=44100:d=14", "-c:a", "pcm_s24le", tone], check=True)
+        for seconds, lengths in ((4, [4, 4, 4, 2]), (0.25, [0.25] * 56)):
+            with self.subTest(seconds=seconds):
+                res = self.invoke("audio.edit.split@1", "audio", tone, {"format": "flac", "segment_seconds": seconds})
+                parts = tempfile.mkdtemp(dir=self.tmp)
+                with zipfile.ZipFile(res["result"]["outputs"]["archive"]["path"]) as zf:
+                    zf.extractall(parts)
+                names = sorted(name for name in os.listdir(parts) if not name.endswith(".json"))
+                self.assertEqual(names, [f"part_{n:04d}.flac" for n in range(len(lengths))])
+                total = 0
+                for name, length in zip(names, lengths):
+                    facts = subprocess.run([FFMPEG, "-i", os.path.join(parts, name)], capture_output=True, text=True).stderr
+                    minutes, secs = re.search(r"Duration: 00:(\d+):([\d.]+), start: 0\.0+,", facts).groups()
+                    self.assertAlmostEqual(int(minutes) * 60 + float(secs), length, delta=0.1)
+                    self.assertIn("(24 bit)", facts)
+                    total += len(subprocess.check_output([FFMPEG, "-v", "error", "-i", os.path.join(parts, name),
+                                                          "-f", "s16le", "-"])) // 2
+                self.assertEqual(total, 14 * 44100)
+
     def test_split_low_rate_audio_to_ogg(self):
         speech = os.path.join(self.tmp, "speech.wav")
         subprocess.run([FFMPEG, "-y", "-f", "lavfi", "-i", "sine=r=22050:d=2", speech], check=True, capture_output=True)
