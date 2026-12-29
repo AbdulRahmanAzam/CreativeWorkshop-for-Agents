@@ -1788,10 +1788,8 @@ def video_timeline_slideshow(inp, s, out_dir, audio=None, beats=None):
             first = os.path.join(folder, "size.png")
             _run(["-i", pictures[0], "-vf", "scale=iw*sar:ih", "-frames:v", "1", first])
             shown = _png_props(first)
-            shape = shown["width"] / shown["height"]
-            width, height = (width or (round(height * shape) if height else shown["width"]),
-                             height or (round(width / shape) if width else shown["height"]))
-        width, height = max(2, min(3840, width) // 2 * 2), max(2, min(3840, height) // 2 * 2)
+            width, height = slides.dimensions(shown["width"], shown["height"], width, height)
+        width, height = max(2, width // 2 * 2), max(2, height // 2 * 2)
         made = {}
         args = [FFMPEG, "-hide_banner", "-loglevel", "error", "-y",
                 "-f", "image2pipe", "-framerate", str(fps), "-c:v", "png", "-i", "-"]

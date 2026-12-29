@@ -1216,6 +1216,11 @@ class FFmpegAdapterTests(unittest.TestCase):
         self.assertGreater(self.pixels(path, 0, (23, 60))[0][0], 180)
         self.assertLess(self.pixels(path, 1.9, (23, 60))[0][0], 100)
 
+    def test_slideshow_limits_large_photos_without_squaring_them(self):
+        self.assertEqual(slideshow.dimensions(6000, 4000, 0, 0), (3840, 2560))
+        self.assertEqual(slideshow.dimensions(4000, 6000, 0, 0), (2560, 3840))
+        self.assertEqual(slideshow.dimensions(6000, 4000, 0, 720), (1080, 720))
+
     def test_slideshow_cover_and_contain_keep_the_asked_size(self):
         wide = self.still("wide.png", "red", "320x120")
         for fit, corner in (("cover", (255, 0, 0)), ("contain", (0, 0, 0))):

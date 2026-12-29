@@ -10,7 +10,7 @@ bin/cw run video.timeline.slideshow 1.jpg --extra_images 2.jpg,3.jpg,4.jpg --aud
 
 On Windows, use `bin\cw.cmd` instead of `bin/cw`.
 
-The first picture sets the size of the video. The others are scaled and cropped
+The first picture sets the video shape, with a maximum of 3840 pixels on the longer side. The others are scaled and cropped
 to fill it. For a phone screen, add `--width 1080 --height 1920`.
 
 - `beats_per_picture`: the pictures change too fast? Use 2 or 4. Fast songs are

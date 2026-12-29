@@ -7,6 +7,13 @@ MOST_PICTURES = 100
 SETTLE = 0.2           # seconds a zoom takes to settle after a change
 
 
+def dimensions(source_width, source_height, width, height):
+    """Scale both axes together when the first photo determines the video shape."""
+    scale = width / source_width if width else height / source_height if height else 1
+    scale = min(scale, 3840 / max(source_width, source_height))
+    return round(source_width * scale), round(source_height * scale)
+
+
 def read_beats(path):
     """The beat times of a beats.json, in rising order."""
     try:
