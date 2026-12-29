@@ -500,12 +500,35 @@ def restore_deblur(inp, s, out_dir):
     return _save_png(result, alpha, out_dir, icc=_profile(inp), dpi=_resolution(inp))
 
 
+def convert_paint_by_numbers(inp, s, out_dir):
+    if os.path.dirname(__file__) not in sys.path:
+        sys.path.insert(0, os.path.dirname(__file__))    # python -I leaves the adapter's own folder out
+    import paint_by_numbers
+    rgb, alpha = _load_rgb(inp)
+    # Turned into bytes in strips, as copies of a large photo in decimal numbers would take gigabytes.
+    picture = Image.fromarray(np.concatenate(
+        [util.img_as_ubyte(np.clip(strip, 0, 1)) for strip in np.array_split(rgb, min(64, len(rgb)))]))
+    del rgb
+    if alpha is not None:
+        paper = Image.new("RGB", picture.size, "white")
+        paper.paste(picture, mask=Image.fromarray(util.img_as_ubyte(np.clip(alpha, 0, 1))))
+        picture = paper
+    icc = _profile(inp)
+    if icc:
+        try:
+            picture = ImageCms.profileToProfile(picture, memory.BytesIO(icc), ImageCms.createProfile("sRGB"))
+        except ImageCms.PyCMSError:
+            pass            # a damaged profile: viewers show the colours as they are
+    return {"vector": paint_by_numbers.draw(picture, s, out_dir)}
+
+
 HANDLERS = {
     "image.composite.clean-plate": composite_clean_plate,
     "image.analyze.compare": analyze_compare,
     "image.analyze.sharpness": analyze_sharpness,
     "image.color.match": color_match,
     "image.composite.mockup": composite_mockup,
+    "image.convert.paint-by-numbers": convert_paint_by_numbers,
     "image.filter.denoise": filter_denoise,
     "image.restore.deblur": restore_deblur,
     "image.filter.edge-detect": filter_edge_detect,
