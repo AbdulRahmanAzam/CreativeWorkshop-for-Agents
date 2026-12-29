@@ -94,6 +94,8 @@ def _save(image, output_dir, fmt="png", quality=90, name="image", resolution=Non
     path = os.path.join(output_dir, f"{name}.{'jpg' if fmt == 'jpeg' else fmt}")
     options = _profile_options(image, fmt)
     image = _for_export(image, fmt)
+    if image.mode in ("1", "L", "LA") and (image.info.get("icc_profile") or b"")[16:20] == b"RGB ":
+        image.info.pop("icc_profile")  # it describes colours that a gray picture no longer has
     if fmt in ("jpeg", "webp"):
         options["quality"] = quality
     if resolution and fmt != "webp":        # WebP has no place for it

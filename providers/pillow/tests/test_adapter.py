@@ -1254,6 +1254,21 @@ class Adapter(unittest.TestCase):
                     for got, expected in zip(sharp.getpixel((x, y)), want):
                         self.assertAlmostEqual(got, expected, delta=3, msg=f"width {width} at {x},{y}")
 
+    def test_gray_pictures_drop_an_rgb_profile(self):
+        srgb = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+        gray = srgb[:16] + b"GRAY" + srgb[20:]  # only the header matters here
+        for mode, color in (("RGB", (200, 120, 40)), ("RGBA", (200, 120, 40, 90))):
+            path = os.path.join(self.dir, "profiled.png")
+            Image.new(mode, (8, 8), color).save(path, icc_profile=srgb)
+            for capability, kept in (("image.adjust.grayscale@1", None), ("image.adjust.invert@1", srgb)):
+                with self.subTest(mode=mode, capability=capability):
+                    out = _open_copy(self.invoke(capability, path=path)["result"]["outputs"]["image"]["path"])
+                    self.assertEqual(out.info.get("icc_profile"), kept)
+        path = os.path.join(self.dir, "scan.png")
+        Image.new("L", (8, 8), 99).save(path, icc_profile=gray)
+        out = _open_copy(self.invoke("image.geometry.flip@1", path=path)["result"]["outputs"]["image"]["path"])
+        self.assertEqual(out.info.get("icc_profile"), gray)
+
     def test_sharpen_keeps_flat_shapes_hidden_colours_and_gray(self):
         for size in (3, 20):
             image = Image.new("RGBA", (60, 60), (200, 150, 100, 0))
