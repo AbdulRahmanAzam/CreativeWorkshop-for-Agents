@@ -946,7 +946,7 @@ class PaintByNumbers(AdapterTestCase):
         self.assertEqual(groups["key"][0].get("fill"), "#FFFFFF")
 
     def test_the_page_fits_on_a4_and_us_letter(self):
-        for shape in ((300, 400), (400, 300), (300, 300), (225, 400)):
+        for shape in ((300, 400), (400, 300), (300, 300), (225, 400), (80, 400)):
             with self.subTest(shape):
                 noise = Image.effect_noise((12, 12), 120).resize(shape, Image.Resampling.NEAREST)
                 svg, _, _ = self.draw(ImageOps.colorize(noise, "navy", "yellow", "red"))

@@ -297,6 +297,8 @@ def _hex(colour):
 def _key(paints, top, width, scale):
     """The colour key: a filled box, the number and the colour's code for each paint. Returns SVG and the new height."""
     box, cell, row = 8 * scale, 30 * scale, 11 * scale
+    # A narrow portrait still needs room for a multi-column key below the picture.
+    width = max(width, min(4, len(paints)) * cell)
     columns = max(1, int((width + 1e-6) // cell))
     items = ""
     for n, colour in enumerate(paints):
