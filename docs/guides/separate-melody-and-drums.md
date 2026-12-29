@@ -17,8 +17,8 @@ downloads no model. Some things follow from that:
 
 - The attack of a piano or guitar note lands in `drums`, and the ring of a
   cymbal or a tuned bass drum in `melody`.
-- With `strictness` 1, the two tracks played together are the original again.
-  You can change the volume of one and mix them without losing anything.
+- With `strictness` 1, mixing both tracks back together reproduces the sound
+  within 24-bit rounding and any gain reduction reported in `lowered_db`.
 - With 2 to 4 the parts are cleaner, and what belongs to neither is left out.
 
 If you need the bass, the voice and the drums as separate instruments, use
