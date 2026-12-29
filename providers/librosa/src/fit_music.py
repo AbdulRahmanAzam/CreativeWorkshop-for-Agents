@@ -283,6 +283,9 @@ def _add(pieces, piece, carry):
 def fit(path, settings, out_dir):
     seconds = float(settings["length"])
     keep_start, keep_end = float(settings["keep_start"]), float(settings["keep_end"])
+    if keep_end and settings["ending"] == "fade":
+        raise Stop("setting.invalid", "a fade replaces the ending that keep_end protects",
+                   "choose ending song or set keep_end to zero")
     if keep_start + keep_end >= seconds:
         raise Stop("setting.invalid", f"the parts to keep are together as long as the wanted {seconds:g} seconds",
                    "keep less of the start or the end, or choose a longer length")

@@ -16,7 +16,7 @@ The folder holds the music as a WAV file and a report of the joins.
   of at most 1 percent, a sixth of a semitone, and if needed by up to 1.5 seconds of quiet after the ending.
 - `--ending fade` turns the music down over the last 3 seconds instead of using its own ending. It works for any
   length shorter than the music, and more often than the song's own ending when the music should become longer.
-- `--keep-start` and `--keep-end` protect an intro or a finale.
+- `--keep-start` and `--keep-end` protect an intro or a finale. To protect the finale, use `--ending song`.
 
 To get the length of a video, run `bin/cw run media.probe.info clip.mp4`. Then put the music under it with
 `video.audio.mix-in` or `video.audio.replace`.

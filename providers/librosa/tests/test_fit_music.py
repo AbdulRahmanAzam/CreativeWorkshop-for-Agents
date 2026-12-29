@@ -149,6 +149,9 @@ class FitMusicTests(unittest.TestCase):
         self.assertEqual(report["joins"], [])
         np.testing.assert_allclose(sound[:58 * rate], whole[:58 * rate], atol=1e-3)
 
+    def test_fade_cannot_discard_a_protected_ending(self):
+        self.assertEqual(self.stopped(30, ending="fade", keep_end=12).code, "setting.invalid")
+
     def test_fade_works_at_any_length_and_falls_silent(self):
         for length in (13.7, 90.2):
             sound, rate, report = self.fit(length, ending="fade")
