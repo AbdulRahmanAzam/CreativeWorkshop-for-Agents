@@ -29,6 +29,8 @@ How the ink comes off:
 - Specks of dust are left out; the dot over an i stays.
 - Table, floor or cloth around the paper is left out, also where it reaches the
   edge of the photo.
+- A signature that is on a transparent background already works too, for example to
+  crop it or to give it another colour.
 - A photo taken with the phone turned is used the way your phone shows it, and
   its colour profile stays.
 
