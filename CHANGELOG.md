@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Reading metadata, repairing frames and titles behind people work on video and sound whose title has accented letters from an older camera or program, such as `Café`. They stopped with an error before. Reading metadata shows the title with its accents when it is in the usual Windows alphabet for Western Europe.
 - `document.convert.html-to-pdf` refuses PDF, Word, RTF and Markdown files and says what to do. It used to print their file code or markup as the text of a new PDF.
 - The scikit-image utilities work when the CreativeWorkshop folder has square brackets in its path. Before, none of them could read a picture.
 - Splitting, reversing and extracting frames work when a folder in the path has a `%` in its name.

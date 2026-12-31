@@ -277,6 +277,21 @@ class RepairFrames(unittest.TestCase):
             self.addCleanup(file.close)
         self.assertEqual(results[0].read(), results[1].read())
 
+    def test_a_title_in_an_old_alphabet_does_not_stop_a_video(self):
+        frames = shot(16)
+        frames[7] = noise(frames[7])
+        plain, titled = save(self.path("plain.mp4"), frames), self.path("titled.mp4")
+        ffmpeg("-i", plain, "-c", "copy", "-metadata", "title=Cafe holiday", titled)
+        with open(titled, "rb") as file:
+            data = file.read()
+        self.assertIn(b"Cafe holiday", data)
+        with open(titled, "wb") as file:
+            file.write(data.replace(b"Cafe holiday", b"Caf\xe9 holiday"))
+        out, report = self.run_on(titled)
+        self.assertEqual(self.runs(report), [(7, 7, "glitch")])
+        with open(out, "rb") as file:
+            self.assertIn(b"Caf\xe9 holiday", file.read())               # and the title is still there
+
     def ask(self, path, **settings):
         request = {"jsonrpc": "2.0", "id": 1, "method": "invoke", "params": {
             "capability": "video.restore.repair-frames@1", "inputs": {"video": {"path": path}},
