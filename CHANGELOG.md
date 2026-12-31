@@ -2,13 +2,16 @@
 
 ## Unreleased
 
-- Reading metadata, repairing frames and titles behind people work on video and sound whose title has accented letters from an older camera or program, such as `Café`. They stopped with an error before. Reading metadata shows the title with its accents when it is in the usual Windows alphabet for Western Europe.
+- Joining or mixing a mono clip with a stereo one keeps the mono clip as loud as it was. It became 3 dB quieter before, in recordings and in videos.
+- Fading and trimming MP3 and AAC recordings that do not store their length work. Before, a fade-out could silence the last seconds or do nothing, and a trim near the end could be refused.
+- Moving a mono recording to the left or right keeps it as loud as it was. The whole recording became 3 dB quieter before, even for the smallest move.
 - `document.convert.html-to-pdf` refuses PDF, Word, RTF and Markdown files and says what to do. It used to print their file code or markup as the text of a new PDF.
 - The scikit-image utilities work when the CreativeWorkshop folder has square brackets in its path. Before, none of them could read a picture.
 - Splitting, reversing and extracting frames work when a folder in the path has a `%` in its name.
 - Titles behind people keep the exact colours of full-range video. Blues became slightly weaker before.
 - Compressing, converting, trimming, resizing and other changes to the picture of a video keep all its sound tracks and subtitles. Tools that leave one out now say so.
 - Setup works from PowerShell 7 on Windows.
+- Reading metadata, repairing frames and titles behind people work on video and sound whose title has accented letters from an older camera or program, such as `Café`. They stopped with an error before. Reading metadata shows the title with its accents when it is in the usual Windows alphabet for Western Europe.
 - Finding faces and converting documents work on Windows when the folder has letters outside English, such as `C:\Users\José`.
 
 ## 0.2.0 (2026-12-29)
