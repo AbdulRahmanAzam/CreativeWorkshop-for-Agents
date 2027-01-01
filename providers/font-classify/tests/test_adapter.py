@@ -76,6 +76,20 @@ class Words(unittest.TestCase):
                 reference, _ = adapter.words(drawn(text))
                 np.testing.assert_array_equal(np.asarray(pieces[0]), np.asarray(reference[0]))
 
+    def test_any_margin_gives_the_same_word(self):
+        for size in (60, 200):
+            for kind, options in (("PNG", {}), ("JPEG", {"quality": 90})):
+                found = []
+                for around in (0, 1, 2, 3, 5, 24):
+                    with self.subTest(size=size, kind=kind, around=around):
+                        saved = io.BytesIO()
+                        drawn("Sale", size, around=around).save(saved, kind, **options)
+                        pieces, photo = adapter.words(Image.open(saved).convert("RGB"))
+                        self.assertFalse(photo)                     # and so no warning about the background
+                        found.append(pieces)
+                        self.assertEqual(len(pieces), len(found[0]))
+                        self.assertLess(max(abs(a / b - 1) for a, b in zip(pieces[0].size, found[0][0].size)), 0.05)
+
     def test_tightly_cropped_jpeg(self):
         for text, paper, ink in (("Sale", "white", "black"), ("SALE", "navy", "white"), ("mill", (240, 225, 190), (120, 30, 30))):
             for quality in (90, 60):
