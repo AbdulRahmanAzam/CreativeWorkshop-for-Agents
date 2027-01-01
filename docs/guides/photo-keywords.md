@@ -53,3 +53,5 @@ what is missing: "no dog" also finds photos with a dog.
 - A very wide or tall picture is squeezed into a square first. Cut it into parts for better words.
 - It does not count, and it does not know names of people, places or brands.
 - It can take things for others that look alike. Check the words before you publish them.
+
+Of an animated picture, only its first frame is used. A separate poster in an animated PNG is skipped.
