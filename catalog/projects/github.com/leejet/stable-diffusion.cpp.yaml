@@ -18,7 +18,6 @@ activity:
   archived: false
 status: integrated
 selected_for:
-- image.generate.from-text
-could_add:
 - image.generate.edit
+- image.generate.from-text
 notes: 'image-ai: Runs FLUX.2 klein 4B in 4 bits without PyTorch, on the graphics chip through Vulkan or Metal, or on the CPU.'

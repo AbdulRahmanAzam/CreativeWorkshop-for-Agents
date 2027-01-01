@@ -1,5 +1,6 @@
-"""stable-diffusion-cpp provider: speaks provider-protocol@1 and makes pictures from descriptions."""
+"""stable-diffusion-cpp provider: speaks provider-protocol@1 and makes and changes pictures from a description."""
 import ctypes
+import io
 import json
 import os
 import re
@@ -10,16 +11,17 @@ import tempfile
 import unicodedata
 import zipfile
 
-from PIL import Image, PngImagePlugin
+from PIL import Image, ImageCms, ImageOps, PngImagePlugin
 
-NAME, CAPABILITY = "stable-diffusion-cpp", "image.generate.from-text"
+NAME = "stable-diffusion-cpp"
 STEPS = {"quick": 2, "fine": 4}
 LONGEST = 4000
+SHORTEST = 256
 GRID = 16           # the model only makes sides that are a multiple of this
-# The sign for "made by AI" that picture programs and websites read.
-MADE_BY_AI = ('<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+# The sign for "made by AI" or "edited with AI" that picture programs and websites read.
+MARK = ('<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
               '<rdf:Description rdf:about="" xmlns:Iptc4xmpExt="http://iptc.org/std/Iptc4xmpExt/2008-02-29/" '
-              'Iptc4xmpExt:DigitalSourceType="http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia"/>'
+              'Iptc4xmpExt:DigitalSourceType="http://cv.iptc.org/newscodes/digitalsourcetype/%s"/>'
               '</rdf:RDF></x:xmpmeta>')
 
 
@@ -100,11 +102,15 @@ def description(path):
             text = handle.read()
     except UnicodeDecodeError as error:
         raise Stop("text.encoding", "the description is not saved as UTF-8", "save it as UTF-8") from error
+    return clean(text, "description", "say in a sentence what the picture shows")
+
+
+def clean(text, name, fix):
     text = " ".join("".join(map(_sign, text)).split())
     if not text:
-        raise Stop("text.empty", "the description is empty", "say in a sentence what the picture shows")
+        raise Stop("text.empty", f"the {name} is empty", fix)
     if len(text) > LONGEST:
-        raise Stop("text.too-long", f"the description has {len(text)} letters, and at most {LONGEST} are read", "shorten it to what can be seen")
+        raise Stop("text.too-long", f"the {name} has {len(text)} letters, and at most {LONGEST} are read", "shorten it to what can be seen")
     return text
 
 
@@ -114,17 +120,64 @@ def as_plain_words(text):
     return re.sub(r"([\\()\[\]])", r"\\\1", text)
 
 
-def draw(start, text, width, height, steps, seed, folder):
+def open_picture(path):
+    """The picture upright, in sRGB and on white where it is transparent."""
+    try:
+        with open(path, "rb") as handle, Image.open(handle) as opened:
+            if getattr(opened, "is_animated", False) and opened.format in ("GIF", "PNG", "WEBP"):
+                raise Stop("input.unsuitable", "the picture moves, and only a still one can be changed", "save one frame of it as a picture")
+            opened.load()
+            picture = ImageOps.exif_transpose(opened)
+    except Image.DecompressionBombError:
+        raise Stop("input.unsuitable", "the picture has too many pixels", "make it smaller first") from None
+    except (OSError, SyntaxError, ValueError):
+        raise Stop("input.unsuitable", "the file cannot be read as a picture", "check that it opens in a picture viewer") from None
+    profile = picture.info.get("icc_profile")
+    cover = picture.convert("RGBA").getchannel("A") if picture.has_transparency_data else None
+    if picture.mode.startswith("I"):            # 16 bits for each shade of gray
+        picture = picture.convert("I").point(lambda shade: shade * (1 / 257)).convert("L")
+    elif picture.mode == "F":
+        raise Stop("input.unsuitable", "the picture stores its shades as fractions", "save it as an ordinary PNG or JPEG")
+    if profile:
+        try:
+            plain = picture if picture.mode in ("RGB", "CMYK", "L") else picture.convert("RGB")
+            picture = ImageCms.profileToProfile(plain, ImageCms.ImageCmsProfile(io.BytesIO(profile)), ImageCms.createProfile("sRGB"), outputMode="RGB")
+        except (ImageCms.PyCMSError, OSError, ValueError):
+            pass                                # a damaged profile, or one for another kind of picture
+    picture = picture.convert("RGB")
+    if cover is not None:
+        if cover.getextrema()[1] == 0:
+            raise Stop("input.unsuitable", "the picture is fully transparent", "use a picture with something in it")
+        picture = Image.composite(picture, Image.new("RGB", picture.size, "white"), cover)
+    return picture
+
+
+def on_grid(picture):
+    """The picture with its last column and row repeated until both sides fit the model."""
+    width, height = picture.size
+    across, down = (-(-side // GRID) * GRID for side in picture.size)
+    whole = Image.new("RGB", (across, down))
+    whole.paste(picture)
+    if across > width:
+        whole.paste(whole.crop((width - 1, 0, width, down)).resize((across - width, down)), (width, 0))
+    if down > height:
+        whole.paste(whole.crop((0, height - 1, across, height)).resize((across, down - height)), (0, height))
+    return whole
+
+
+def draw(start, text, width, height, steps, seed, folder, given=None):
     """Run the program once: its picture, or None and what went wrong, in words and with a way out."""
     picture, words, pixels = model_files()
     with open(os.path.join(folder, "description.txt"), "w", encoding="utf-8", newline="\n") as handle:
         handle.write(as_plain_words(text))
+    if given is not None:
+        given.save(os.path.join(folder, "given.png"))
     made = os.path.join(folder, "made.png")
     try:
         done = subprocess.run(
             [*start, "--diffusion-model", picture, "--llm", words, "--vae", pixels, "--mmap", "--prompt-file", "description.txt",
              "-W", str(width), "-H", str(height), "--steps", str(steps), "--cfg-scale", "1", "--seed", str(seed),
-             "--disable-image-metadata", "-o", "made.png"],         # no folder: the program reads signs such as %d in it
+             "--disable-image-metadata", *(["-r", "given.png"] if given is not None else []), "-o", "made.png"],         # no folder: the program reads signs such as %d in it
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=folder,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except OSError as error:
@@ -155,30 +208,60 @@ def _trouble(code, said):
     return reason, "try again with a smaller picture"
 
 
-def invoke(params):
-    if params["capability"].split("@")[0] != CAPABILITY:
-        raise LookupError(f"{NAME} does not implement {params['capability']}")
-    settings = params.get("settings") or {}
-    width, height = settings.get("width", 512), settings.get("height", 512)
-    text = description(params["inputs"]["text"]["path"])
-    across, down = (-(-side // GRID) * GRID for side in (width, height))
-    order = text, across, down, STEPS[settings.get("quality", "quick")], settings.get("seed", 0)
+def picture_from(text, width, height, settings, output_dir, given=None):
+    """The picture, tried on the graphics chip first and then on the processor."""
+    order = text, width, height, STEPS[settings.get("quality", "quick")], settings.get("seed", 0)
     troubles = []
-    with tempfile.TemporaryDirectory(dir=params["output_dir"]) as folder:
+    with tempfile.TemporaryDirectory(dir=output_dir) as folder:
         for start in programs():        # a graphics chip can be too small, busy or have an old driver
-            image, trouble = draw(start, *order, folder)
+            image, trouble = draw(start, *order, folder, given)
             if image is not None:
-                break
+                return image
             troubles.append(trouble)
-    if image is None:
-        reasons = list(dict.fromkeys(reason for reason, _ in troubles))
-        raise Stop("provider.failed", "no picture could be made: " + "; then, on the processor: ".join(reasons), troubles[-1][1])
-    left, top = (across - width) // 2, (down - height) // 2
-    path = os.path.join(params["output_dir"], "picture.png")
+    reasons = list(dict.fromkeys(reason for reason, _ in troubles))
+    raise Stop("provider.failed", "no picture could be made: " + "; then, on the processor: ".join(reasons), troubles[-1][1])
+
+
+def save(image, kind, output_dir):
+    path = os.path.join(output_dir, "picture.png")
     notes = PngImagePlugin.PngInfo()
-    notes.add_itxt("XML:com.adobe.xmp", MADE_BY_AI)
-    image.crop((left, top, left + width, top + height)).save(path, pnginfo=notes)
-    return {"outputs": {"image": {"path": path, "format": "png", "props": {"width": width, "height": height}}}}
+    notes.add_itxt("XML:com.adobe.xmp", MARK % kind)
+    image.save(path, pnginfo=notes)
+    return {"outputs": {"image": {"path": path, "format": "png", "props": {"width": image.width, "height": image.height}}}}
+
+
+def from_text(inputs, settings, output_dir):
+    width, height = settings.get("width", 512), settings.get("height", 512)
+    text = description(inputs["text"]["path"])
+    across, down = (-(-side // GRID) * GRID for side in (width, height))
+    image = picture_from(text, across, down, settings, output_dir)
+    left, top = (across - width) // 2, (down - height) // 2
+    return save(image.crop((left, top, left + width, top + height)), "trainedAlgorithmicMedia", output_dir)
+
+
+def edit(inputs, settings, output_dir):
+    text = clean(settings.get("instruction", "Draw it as a watercolor painting"), "instruction", "say in a sentence what should change")
+    picture = open_picture(inputs["image"]["path"])
+    longest = settings.get("longest", 768)
+    if max(picture.size) > 6 * min(picture.size):
+        raise Stop("input.unsuitable", "the picture is too long and narrow", "cut it into parts that are at most six times as long as they are wide")
+    smaller = min(1, longest / max(picture.size))
+    size = [max(1, round(side * smaller)) for side in picture.size]
+    larger = max(1, SHORTEST / min(size))           # the model sees little in a tiny picture
+    inner = [round(side * larger) for side in size]
+    given = on_grid(picture.resize(inner, Image.Resampling.LANCZOS))
+    image = picture_from(text, *given.size, settings, output_dir, given).crop((0, 0, *inner))
+    return save(image if inner == size else image.resize(size, Image.Resampling.LANCZOS), "compositeWithTrainedAlgorithmicMedia", output_dir)
+
+
+JOBS = {"image.generate.from-text": from_text, "image.generate.edit": edit}
+
+
+def invoke(params):
+    job = JOBS.get(params["capability"].split("@")[0])
+    if job is None:
+        raise LookupError(f"{NAME} does not implement {params['capability']}")
+    return job(params["inputs"], params.get("settings") or {}, params["output_dir"])
 
 
 def main():
@@ -192,7 +275,7 @@ def main():
         method = request.get("method")
         try:
             if method == "describe":
-                reply["result"] = {"provider": NAME, "bindings": [CAPABILITY + "@1"]}
+                reply["result"] = {"provider": NAME, "bindings": [job + "@1" for job in JOBS]}
             elif method == "invoke":
                 reply["result"] = invoke(request.get("params") or {})
             elif method == "shutdown":

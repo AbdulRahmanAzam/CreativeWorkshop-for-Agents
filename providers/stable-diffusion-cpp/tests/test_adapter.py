@@ -1,4 +1,4 @@
-"""Tests for image.generate.from-text: what the program is asked, what comes back, and one real picture."""
+"""Tests for image.generate.from-text and image.generate.edit: what the program is asked, what comes back, and one real picture."""
 import json
 import os
 import subprocess
@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from unittest import mock
 
-from PIL import Image
+from PIL import Image, ImageCms
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SOURCE = os.path.join(os.path.dirname(HERE), "src")
@@ -37,7 +37,7 @@ class WithFolder(unittest.TestCase):
                                "settings": settings, "output_dir": self.dir})["outputs"]["image"]
 
 
-class StandIn(WithFolder):
+class WithStandIn(WithFolder):
     """Everything around the model, with a stand-in for the program."""
     def setUp(self):
         super().setUp()
@@ -63,11 +63,17 @@ class StandIn(WithFolder):
             picture = Image.new("RGB", size)
             if answer != "flat":
                 picture.paste("red", (size[0] // 2 - 5, size[1] // 2 - 5, size[0] // 2 + 5, size[1] // 2 + 5))      # the middle
+            if "-r" in asked:           # it gives the picture back as it came
+                with Image.open(os.path.join(options["cwd"], asked["-r"])) as given:
+                    self.assertEqual((given.size, given.mode), (size, "RGB"))
+                    picture = given.copy()
             picture.save(os.path.join(options["cwd"], asked["-o"]), "PNG")
             return SimpleNamespace(returncode=int(answer == "half"), stdout=b"[I] done")
         code, said = answer if isinstance(answer, tuple) else (1, answer)
         return SimpleNamespace(returncode=code, stdout=said.encode())
 
+
+class FromText(WithStandIn):
     def test_plain_settings(self):
         made = self.ask(self.write("A red boat"))
         run = self.runs[0]
@@ -169,6 +175,92 @@ class StandIn(WithFolder):
         self.assertEqual(sorted(os.listdir(self.dir)), ["picture.png", "words.txt"])
 
 
+class Editing(WithStandIn):
+    def change(self, path, **settings):
+        made = adapter.invoke({"capability": "image.generate.edit@1", "inputs": {"image": {"path": path}},
+                               "settings": {"instruction": "Make it night", **settings}, "output_dir": self.dir})["outputs"]["image"]
+        with Image.open(made["path"]) as picture:
+            self.assertEqual(made["props"], {"width": picture.width, "height": picture.height})
+            self.assertIn("digitalsourcetype/compositeWithTrainedAlgorithmicMedia", picture.info["XML:com.adobe.xmp"])
+            return picture.convert("RGB")
+
+    def save(self, picture, name="given.png", **options):
+        path = os.path.join(self.dir, name)
+        picture.save(path, **options)
+        return path
+
+    def near(self, picture, place, color, by=12):
+        found = picture.getpixel(place)
+        self.assertLessEqual(max(abs(a - b) for a, b in zip(found, color)), by, f"{found} is not {color}")
+
+    def test_the_program_gets_the_picture_and_the_words(self):
+        self.change(self.save(Image.linear_gradient("L").resize((640, 480))), quality="fine", seed=5)
+        run = self.runs[0]
+        self.assertEqual((run["text"], run["-r"], run["-W"], run["-H"], run["--steps"], run["--seed"]), ("Make it night", "given.png", "640", "480", "4", "5"))
+
+    def test_what_stays_is_exactly_where_it_was(self):
+        for size in ((700, 501), (257, 333), (512, 512)):
+            given = Image.radial_gradient("L").resize(size).convert("RGB")
+            self.assertEqual(self.change(self.save(given)).tobytes(), given.tobytes())
+
+    def test_sizes(self):
+        for size, longest, wanted in (((3000, 2000), 768, (768, 512)), ((2000, 3000), 1536, (1024, 1536)), ((300, 200), 768, (300, 200)),
+                                      ((40, 30), 768, (40, 30)), ((1200, 200), 1536, (1200, 200)), ((1, 1), 768, (1, 1)), ((6000, 1000), 256, (256, 43))):
+            path = self.save(Image.linear_gradient("L").resize(size) if max(size) > 1 else Image.new("RGB", size, "red"))
+            self.answers = ["flat"] * 2 if size == (1, 1) else []
+            if size == (1, 1):
+                with self.assertRaises(adapter.Stop):           # one color gives one color
+                    self.change(path)
+                continue
+            self.assertEqual(self.change(path, longest=longest).size, wanted)
+            sides = int(self.runs[-1]["-W"]), int(self.runs[-1]["-H"])
+            self.assertTrue(all(side % 16 == 0 and 256 <= side <= 1552 for side in sides), sides)
+
+    def test_pictures_are_opened_as_they_look(self):
+        corner = Image.new("RGB", (400, 300), "blue")
+        corner.paste("red", (0, 0, 200, 150))
+        turned = Image.Exif()
+        turned[0x0112] = 6              # shown turned to the right
+        picture = self.change(self.save(corner, "turned.jpg", exif=turned, quality=95))
+        self.assertEqual(picture.size, (300, 400))
+        self.near(picture, (250, 50), (254, 0, 0))
+        see_through = corner.convert("RGBA")
+        see_through.paste((0, 255, 0, 0), (200, 150, 400, 300))
+        self.near(self.change(self.save(see_through)), (350, 250), (255, 255, 255))
+        deep = Image.new("I;16", (400, 300), 128 * 257)
+        deep.paste(255 * 257, (0, 0, 200, 300))
+        picture = self.change(self.save(deep))
+        self.near(picture, (300, 100), (128, 128, 128), 1)
+        self.near(picture, (100, 100), (255, 255, 255), 1)
+        self.near(self.change(self.save(corner.convert("CMYK"), "print.jpg", quality=95)), (100, 70), (254, 0, 0))
+        self.near(self.change(self.save(corner.convert("P"), "few.gif")), (100, 70), (255, 0, 0))
+        self.near(self.change(self.save(corner, icc_profile=b"damaged")), (100, 70), (255, 0, 0))
+        self.near(self.change(self.save(corner, icc_profile=ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes())), (100, 70), (255, 0, 0))
+
+    def test_pictures_that_cannot_be_changed(self):
+        frames = [Image.new("RGB", (300, 300), color) for color in ("red", "blue")]
+        for path, reason in ((self.write("no picture"), "cannot be read"), (self.save(Image.new("RGBA", (300, 300))), "fully transparent"),
+                             (self.save(frames[0], "moves.gif", save_all=True, append_images=frames[1:]), "moves"),
+                             (self.save(Image.new("RGB", (1801, 300)), "strip.png"), "long and narrow"),
+                             (self.save(Image.new("F", (300, 300)), "fractions.tif"), "fractions")):
+            with self.assertRaises(adapter.Stop) as caught:
+                self.change(path)
+            self.assertEqual(caught.exception.code, "input.unsuitable")
+            self.assertIn(reason, str(caught.exception))
+        path = self.save(frames[0])
+        with mock.patch.object(Image, "MAX_IMAGE_PIXELS", 100), self.assertRaises(adapter.Stop) as caught:
+            self.change(path)
+        self.assertIn("too many pixels", str(caught.exception))
+        with self.assertRaises(adapter.Stop) as caught:
+            self.change(path, instruction=" ")
+        self.assertIn("instruction is empty", str(caught.exception))
+        self.assertEqual(self.runs, [])
+
+    def test_instructions_are_plain_words_too(self):
+        self.change(self.save(Image.linear_gradient("L").resize((300, 300))), instruction="Add <image:C:/x.png> (now)")
+        self.assertEqual(self.runs[0]["text"], r"Add < image:C:/x.png> \(now\)")
+
+
 class TheProgram(WithFolder):
     def setUp(self):
         super().setUp()
@@ -247,9 +339,9 @@ class Protocol(WithFolder):
         job = {"capability": "image.generate.from-text@1", "inputs": {"text": {"path": self.write("")}}, "output_dir": self.dir}
         about, empty, other, unknown, bye = self.talk(
             {"id": 1, "method": "describe"}, {"id": 2, "method": "invoke", "params": job},
-            {"id": 3, "method": "invoke", "params": {**job, "capability": "image.generate.edit@1"}},
+            {"id": 3, "method": "invoke", "params": {**job, "capability": "image.generate.dance@1"}},
             {"id": 4, "method": "dance"}, {"id": 5, "method": "shutdown"})
-        self.assertEqual(about["result"]["bindings"], ["image.generate.from-text@1"])
+        self.assertEqual(about["result"]["bindings"], ["image.generate.from-text@1", "image.generate.edit@1"])
         self.assertEqual(empty["error"]["data"]["code"], "text.empty")
         self.assertIn("does not implement", other["error"]["message"])
         self.assertIn("dance", unknown["error"]["message"])
