@@ -19,8 +19,9 @@ The answer names the likeliest fonts of Google Fonts, all open and free to use:
 
 The first run downloads a model of about 64 MB. After that everything stays on your computer.
 
-- **Score above 0.5:** very likely the font, or one that looks the same.
-- **Low scores:** the font is probably not one of them. The names are then the nearest free alternatives, for
+- **Score above 0.8:** nearly always the font.
+- **From 0.3 to 0.8:** the first name is right about three times in four. The right one is often further down the list.
+- **Below 0.3:** a guess. When the font is not one of Google's, these are the nearest free alternatives, for
   example Anton for Impact.
 
 | Setting | Default | What it changes |
@@ -29,9 +30,10 @@ The first run downloads a model of about 64 MB. After that everything stays on y
 
 ## Get a good result
 
-- Cut the picture to the lettering, and to one font. A headline and its small print are often in two.
+- Cut the picture to the lettering, and to one font. Otherwise the largest lettering counts.
+- On a photo, leave out everything but the lettering. The picture is then read as it is, and a warning says so.
 - One clear word is enough. More words make the answer surer.
-- Large, level letters in one colour do best.
+- Large, level letters in one colour do best. Outlined letters and ones below 20 pixels are often read wrong.
 
 ## What it cannot do
 
