@@ -269,6 +269,7 @@ class Protocol(WithFolder):
         self.assertEqual(bye["result"], {"ok": True})
 
 
+@unittest.skipIf(os.environ.get("CI"), "the conformance run makes a real picture too, in a job with more time left")
 class RealPicture(WithFolder):
     """One small picture takes a minute or more on the processor, so there is only one."""
     def test_it_shows_what_was_described(self):
