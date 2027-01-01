@@ -16,7 +16,8 @@ The first run downloads about 5.2 GB, the same files as for
 | `quality` | `quick` | `fine` takes about twice as long and gets more details right. |
 | `seed` | 0 | Another number gives another version of the same change. |
 
-RESULTS
+Instructions that worked well in a test with eight photos: "Make it winter, with snow on the trees and the ground",
+"Remove the green post", "Paint the wall light blue", "Draw it as a watercolor painting".
 
 ## Get a good result
 

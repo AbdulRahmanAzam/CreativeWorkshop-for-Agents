@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from unittest import mock
 
-from PIL import Image, ImageCms, PngImagePlugin
+from PIL import Image, ImageCms, ImageDraw, PngImagePlugin
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SOURCE = os.path.join(os.path.dirname(HERE), "src")
@@ -421,7 +421,21 @@ class Protocol(WithFolder):
 
 @unittest.skipIf(os.environ.get("CI"), "the conformance run makes a real picture too, in a job with more time left")
 class RealPicture(WithFolder):
-    """One small picture takes a minute or more on the processor, so there is only one."""
+    """One small picture takes a minute or more on the processor, so there is only one of each kind."""
+    def test_it_changes_what_was_asked_and_leaves_the_rest(self):
+        given = Image.new("RGB", (300, 260), "white")
+        ImageDraw.Draw(given).ellipse((90, 70, 210, 190), fill=(220, 30, 30))
+        path = os.path.join(self.dir, "given.png")
+        given.save(path)
+        made = adapter.invoke({"capability": "image.generate.edit@1", "inputs": {"image": {"path": path}}, "output_dir": self.dir,
+                               "settings": {"instruction": "Make the red circle blue. Keep the background white."}})["outputs"]["image"]
+        with Image.open(made["path"]) as picture:
+            self.assertEqual(picture.size, (300, 260))
+            red, green, blue = picture.getpixel((150, 130))
+            self.assertGreater(blue, red + 60)
+            for corner in ((10, 10), (290, 10), (10, 250), (290, 250)):
+                self.assertGreater(min(picture.getpixel(corner)), 225)
+
     def test_it_shows_what_was_described(self):
         made = self.ask(self.write("A plain bright red wall fills the whole picture"), width=256, height=256)
         with Image.open(made["path"]) as picture:
