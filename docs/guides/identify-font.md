@@ -19,9 +19,8 @@ The answer names the likeliest fonts of Google Fonts, all open and free to use:
 
 The first run downloads a model of about 64 MB. After that everything stays on your computer.
 
-- **Score above 0.8:** nearly always the font.
-- **From 0.3 to 0.8:** the first name is right about three times in four. The right one is often further down the list.
-- **Below 0.3:** a guess.
+- **Score above 0.5:** nearly always the font, when it is one of Google's.
+- **Below that:** still right most of the time. Look at the whole list: the right one is nearly always among the five.
 
 The score cannot tell that a font is not one of Google's. You then get the nearest free alternatives, sometimes with a
 high score, for example Anton for Impact.
