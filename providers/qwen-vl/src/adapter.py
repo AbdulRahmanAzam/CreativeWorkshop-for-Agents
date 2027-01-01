@@ -73,7 +73,7 @@ def _low_halves(opened, path):
 def open_picture(path):
     """The picture upright, in sRGB, and on white where it is transparent, or on grey when white would hide a part of it."""
     try:
-        with Image.open(path) as opened:
+        with open(path, "rb") as handle, Image.open(handle) as opened:     # by its path, a raw TIFF would not be turned
             if getattr(opened, "n_frames", 1) > 1:          # the first picture that moves, not a poster in front of it
                 opened.seek(1 if getattr(opened, "default_image", False) else 0)
             low = _low_halves(opened, path)
