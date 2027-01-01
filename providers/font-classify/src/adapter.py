@@ -279,6 +279,8 @@ def _button(shades):
         return None
     largest = 1 + int(sizes[1:, 4].argmax())
     left, top, width, height, ink = sizes[largest]
+    if ink < 0.6 * apart.sum():             # one fat letter of a word, such as an m, can be as solid as a button
+        return None
     if ink < 0.5 * width * height or min(width, height) < 20 or not 0.02 < width * height / apart.size < 0.98:
         return None
     box = parts[top:top + height, left:left + width] == largest

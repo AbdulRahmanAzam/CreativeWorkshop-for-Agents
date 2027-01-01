@@ -238,6 +238,16 @@ class Words(unittest.TestCase):
         piece = np.asarray(self.found(picture)[0].convert("L"))
         self.assertLess(piece[piece.shape[0] // 2, piece.shape[1] // 4], 50)
 
+    def test_a_solid_letter_of_a_word_is_not_a_button(self):
+        picture = Image.new("RGB", (700, 200), "white")
+        draw = ImageDraw.Draw(picture)
+        for n in range(5):                                          # five letters like a heavy m
+            draw.rectangle((40 + 120 * n, 40, 140 + 120 * n, 160), fill="black")
+            for gap in (30, 62):
+                draw.rectangle((40 + 120 * n + gap, 70, 46 + 120 * n + gap, 160), fill="white")
+        pieces = self.found(picture)
+        self.assertGreater(max(piece.width / piece.height for piece in pieces), 2)
+
     def test_many_specks_take_no_age(self):
         dots = np.full((1000, 1600), 255, np.uint8)
         for down in range(3):
