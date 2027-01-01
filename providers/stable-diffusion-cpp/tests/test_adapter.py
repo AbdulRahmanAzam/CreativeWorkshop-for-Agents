@@ -1,4 +1,4 @@
-"""Tests for image.generate.from-text, image.generate.edit, image.generate.outpaint and image.generate.inpaint: what the program is asked, what comes back, and one real picture."""
+"""Tests for image.generate.from-text, edit, outpaint, inpaint and variation: what the program is asked, what comes back, and one real picture."""
 import json
 import os
 import struct
@@ -727,6 +727,52 @@ class Inpainting(WithStandIn):
         self.assertTrue(self.runs[0]["text"].startswith("Replace the gray area with what would naturally be there"))
 
 
+class Varying(WithStandIn):
+    def vary(self, picture, **settings):
+        path = os.path.join(self.dir, "given.png")
+        picture.save(path)
+        made = adapter.invoke({"capability": "image.generate.variation@1", "inputs": {"image": {"path": path}},
+                               "settings": settings, "output_dir": self.dir})["outputs"]["image"]
+        with Image.open(made["path"]) as result:
+            self.assertEqual((made["props"]["width"], made["props"]["height"]), result.size)
+            self.assertIn("digitalsourcetype/trainedAlgorithmicMedia", result.info["XML:com.adobe.xmp"])
+            return result.size
+
+    def test_sizes(self):
+        self.painter = lambda picture, run: colorful(picture.size)          # a new picture, never one color
+        for size, settings, whole in (((480, 320), {}, (1024, 683)), ((480, 320), {"longest": 256}, (384, 256)),
+                                      ((1200, 200), {"longest": 256}, (1536, 256)), ((4000, 3000), {"longest": 1536}, (1182, 887)),
+                                      ((40, 30), {}, (1024, 768)), ((300, 300), {"longest": 1536}, (1024, 1024)), ((1, 1), {}, (1024, 1024))):
+            self.runs = []
+            made = self.vary(colorful(size) if min(size) > 1 else Image.new("RGB", size, "red"), **settings)
+            self.assertEqual(made, whole, (size, settings))
+            run = self.runs[0]
+            sides = int(run["-W"]), int(run["-H"])
+            self.assertTrue(sides[0] * sides[1] <= 1024 * 1024 and not sides[0] % 16 and not sides[1] % 16, sides)
+            self.assertTrue(all(abs(side - wanted) < 16 for side, wanted in zip(sides, whole)), (sides, whole))
+            self.assertEqual(self.given.size, sides, "the model gets the picture at the size it draws")
+
+    def test_the_wording_and_the_settings(self):
+        given = colorful((480, 320))
+        for settings, text, steps, seed in (({}, adapter.CHANGES["more"], "2", "0"),
+                                            ({"change": "little", "quality": "fine", "seed": 5}, adapter.CHANGES["little"], "4", "5"),
+                                            ({"description": "at sunset (in winter)"}, adapter.CHANGES["more"] + r" It may differ in this: at sunset \(in winter\)", "2", "0"),
+                                            ({"description": " \u200b "}, adapter.CHANGES["more"], "2", "0")):
+            self.runs = []
+            self.vary(given, **settings)
+            run = self.runs[0]
+            self.assertEqual((run["text"], run["--steps"], run["--seed"], run["-r"]), (text, steps, seed, "given.png"), settings)
+        self.assertIn("another viewpoint", adapter.CHANGES["more"])
+
+    def test_what_cannot_work(self):
+        for picture, settings, reason in ((colorful((1400, 200)), {}, "too long and narrow"),
+                                          (colorful((480, 320)), {"description": "x" * 4001}, "at most 4000")):
+            with self.assertRaises(adapter.Stop) as caught:
+                self.vary(picture, **settings)
+            self.assertIn(reason, str(caught.exception))
+        self.assertEqual(self.runs, [])
+
+
 class TheProgram(WithFolder):
     def setUp(self):
         super().setUp()
@@ -820,7 +866,7 @@ class Protocol(WithFolder):
             {"id": 3, "method": "invoke", "params": {**job, "capability": "image.generate.dance@1"}},
             {"id": 4, "method": "dance"}, {"id": 5, "method": "shutdown"})
         self.assertEqual(about["result"]["bindings"], ["image.generate.from-text@1", "image.generate.edit@1", "image.generate.outpaint@1",
-                                                     "image.generate.inpaint@1"])
+                                                     "image.generate.inpaint@1", "image.generate.variation@1"])
         self.assertEqual(empty["error"]["data"]["code"], "text.empty")
         self.assertIn("does not implement", other["error"]["message"])
         self.assertIn("dance", unknown["error"]["message"])

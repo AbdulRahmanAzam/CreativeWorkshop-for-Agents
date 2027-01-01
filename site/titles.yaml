@@ -69,6 +69,7 @@ image.generate.inpaint: Remove or replace part of a photo
 image.generate.outpaint: Extend image borders
 image.generate.relight: Change image lighting
 image.generate.restyle: Restyle an image
+image.generate.variation: Make variations of a picture
 image.geometry.auto-orient: Correct image orientation
 image.geometry.perspective: Correct perspective
 image.organize.deduplicate: Remove duplicate photos from a ZIP

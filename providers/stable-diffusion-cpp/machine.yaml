@@ -1,7 +1,7 @@
 machine: stable-diffusion-cpp
 kind: provider
 implements: provider-protocol@1
-summary: Makes pictures from descriptions, changes pictures from instructions, extends them beyond their edges and fills chosen parts of them, with FLUX.2 klein 4B in stable-diffusion.cpp, on the graphics chip if it can, else on the CPU. A download of about 5.2 GB.
+summary: Makes pictures from descriptions, changes pictures from instructions, extends them beyond their edges, fills chosen parts of them and makes variations of them, with FLUX.2 klein 4B in stable-diffusion.cpp, on the graphics chip if it can, else on the CPU. A download of about 5.2 GB.
 
 upstream:
   repo: https://github.com/leejet/stable-diffusion.cpp
@@ -53,6 +53,7 @@ bindings:
   - image.generate.edit@1
   - image.generate.outpaint@1
   - image.generate.inpaint@1
+  - image.generate.variation@1
 
 version: 0.1.0
 status: experimental

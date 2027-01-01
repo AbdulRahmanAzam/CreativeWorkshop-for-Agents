@@ -549,8 +549,37 @@ def inpaint(inputs, settings, output_dir):
     return save(result, "compositeWithTrainedAlgorithmicMedia", output_dir)
 
 
+# Asked only for a variation, the model keeps the layout of the picture it is given and makes a near copy; asked for
+# another viewpoint and framing, it makes a new picture of the same subject in the same look.
+CHANGES = {"more": "Make a different photo of the same subject: another viewpoint, another framing, another arrangement. "
+                   "Keep the same kind of place, style, light and colors.",
+           "little": "Make a new variation of this picture: keep its subject, framing, style and colors, but change the details."}
+
+
+def variation(inputs, settings, output_dir):
+    picture = open_picture(inputs["image"]["path"])
+    if max(picture.size) > 6 * min(picture.size):
+        raise Stop("input.unsuitable", "the picture is too long and narrow", "cut it into parts that are at most six times as long as they are wide")
+    text = CHANGES[settings.get("change", "more")]
+    try:
+        text += " It may differ in this: " + clean(str(settings.get("description", "")), "description", "say what may be different")
+    except Stop as error:
+        if error.code != "text.empty":          # no description: only the subject and look are given
+            raise
+    # the longer side as asked, at least 256 on the shorter one, at most about a million pixels, on the model's grid
+    scale = settings.get("longest", 1024) / max(picture.size)
+    scale = min(max(scale, SHORTEST / min(picture.size)), math.sqrt(MOST / (picture.width * picture.height)))
+    size = [max(1, round(side * scale)) for side in picture.size]
+    across, down = (max(GRID, round(side / GRID) * GRID) for side in size)
+    if across * down > MOST:
+        across, down = (max(GRID, side // GRID * GRID) for side in size)
+    reference = picture.resize((across, down), Image.Resampling.LANCZOS)
+    made = picture_from(text, across, down, settings, output_dir, reference)
+    return save(made if (across, down) == tuple(size) else made.resize(size, Image.Resampling.LANCZOS), "trainedAlgorithmicMedia", output_dir)
+
+
 JOBS = {"image.generate.from-text": from_text, "image.generate.edit": edit, "image.generate.outpaint": outpaint,
-        "image.generate.inpaint": inpaint}
+        "image.generate.inpaint": inpaint, "image.generate.variation": variation}
 
 
 def invoke(params):
