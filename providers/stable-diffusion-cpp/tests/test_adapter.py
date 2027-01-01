@@ -582,6 +582,41 @@ class Inpainting(WithStandIn):
                          ("Replace the gray area with what would naturally be there, so that it matches the rest of the scene. "
                           "Keep everything else exactly the same.", "2", "0", "given.png"))
 
+    def test_the_gray_covers_the_margin_and_the_margin_fades(self):
+        self.painter = filled((250, 240, 10))
+        given, mask = colorful((480, 320)), self.ellipse((480, 320), (180, 110, 300, 220))
+        result = self.fill(given, mask)                                  # the margin is 8 by default
+        self.assertEqual((int(self.runs[0]["-W"]), int(self.runs[0]["-H"])), (480, 320))
+        gray = np.all(np.asarray(self.given) == 128, axis=-1)
+        wide, inside = np.asarray(adapter._grown(mask, 8)) > 0, np.asarray(mask) > 0
+        self.assertTrue(gray[np.asarray(adapter._grown(mask, 10)) > 0].all() and not gray[~np.asarray(adapter._grown(mask, 11)) > 0].any())
+        ring = wide & ~inside
+        changed, filled_in = self.changed(given, result), ~self.changed(Image.new("RGB", given.size, (250, 240, 10)), result)
+        self.assertGreater((changed & ~filled_in)[ring].mean(), 0.5, "across the margin the new area fades into the picture")
+        self.assertFalse((changed & ~wide).any())
+
+    def test_mask_growth_is_a_square_of_any_size(self):
+        mask = Image.new("L", (50, 40), 0)
+        mask.putpixel((10, 30), 255)
+        for pixels in (0, 1, 7, 45):
+            grown = np.asarray(adapter._grown(mask, pixels)) > 0
+            rows, columns = np.nonzero(grown)
+            self.assertEqual((rows.min(), rows.max(), columns.min(), columns.max()),
+                             (max(0, 30 - pixels), min(39, 30 + pixels), max(0, 10 - pixels), min(49, 10 + pixels)))
+            self.assertEqual(grown.sum(), (rows.max() - rows.min() + 1) * (columns.max() - columns.min() + 1))
+
+    def test_the_part_the_model_sees_stays_inside_the_picture(self):
+        self.painter = filled((0, 200, 0))
+        given = colorful((3000, 2000))
+        for box, whole in (((2960, 1960, 3010, 2010), False), ((100, 100, 2900, 1900), True), ((0, 900, 3000, 950), None)):
+            self.runs = []
+            self.fill(given, self.ellipse(given.size, box))
+            sides = int(self.runs[0]["-W"]), int(self.runs[0]["-H"])
+            self.assertTrue(max(sides) <= 6 * min(sides) + 16 and sides[0] * sides[1] <= 1024 * 1024, sides)
+            self.assertFalse(np.all(np.asarray(self.given) == 0, axis=-1).any(), "no black where the part went past the picture")
+            if whole is not None:
+                self.assertEqual(abs(sides[0] / sides[1] - 1.5) < 0.02, whole, sides)
+
     def test_the_model_sees_the_area_gray_with_enough_around_it(self):
         self.painter = filled((0, 200, 0))
         given = colorful((3000, 2000))
@@ -630,6 +665,36 @@ class Inpainting(WithStandIn):
             sides = int(self.runs[-1]["-W"]), int(self.runs[-1]["-H"])
             self.assertTrue(min(sides) >= 256 and sides[0] * sides[1] <= 1024 * 1024 and max(sides) <= 6 * min(sides) + 16, sides)
 
+    def test_masks_that_need_care(self):
+        self.painter = filled((250, 240, 10))
+        given = colorful((480, 320))
+        upright = self.ellipse((320, 480), (110, 180, 220, 300))       # saved turned, with a note to turn it back
+        turned = os.path.join(self.dir, "turned.jpg")
+        exif = Image.Exif()
+        exif[0x0112] = 8
+        upright.transpose(Image.Transpose.ROTATE_270).save(turned, exif=exif)          # a viewer turns it back by 90 degrees
+        tall = colorful((320, 480))
+        tall.save(os.path.join(self.dir, "tall.png"))
+        made = adapter.invoke({"capability": "image.generate.inpaint@1", "inputs": {"image": {"path": os.path.join(self.dir, "tall.png")},
+                               "mask": {"path": turned}}, "settings": {"margin": 0}, "output_dir": self.dir})["outputs"]["image"]
+        with Image.open(made["path"]) as result:
+            self.assertEqual(result.convert("RGB").getpixel((165, 240)), (250, 240, 10))
+            self.assertEqual(result.convert("RGB").getpixel((20, 20)), tall.getpixel((20, 20)))
+        line = Image.new("L", (1920, 1280), 0)
+        ImageDraw.Draw(line).line((400, 800, 1500, 800), fill=255, width=2)         # four times larger, a thin line
+        result = self.fill(given, line, margin=0)
+        self.assertTrue(self.changed(given, result)[198:203, 110:370].any(axis=0).all())
+        for value, marked in ((1, False), (30000, False), (40000, True), (65535, True)):
+            deep = Image.fromarray(np.asarray(self.ellipse((480, 320), (180, 110, 300, 220))).astype(np.uint16) // 255 * value)
+            if marked:
+                self.assertEqual(self.fill(given, deep, margin=0).getpixel((240, 165)), (250, 240, 10), value)
+            else:
+                with self.assertRaises(adapter.Stop):
+                    self.fill(given, deep)
+        self.runs = []
+        self.fill(given, self.ellipse((480, 320), (180, 110, 300, 220)), description="A fried egg.")
+        self.assertTrue(self.runs[0]["text"].startswith("Replace the gray area with A fried egg, matching"), self.runs[0]["text"])
+
     def test_what_cannot_work(self):
         given = colorful((480, 320))
         for picture, mask, settings, reason in (
@@ -638,7 +703,8 @@ class Inpainting(WithStandIn):
                 (given, Image.new("L", (480, 480), 255), {}, "the mask is 480 x 480"),
                 (given, Image.new("L", (480, 320), 100), {}, "marks nothing"),
                 (colorful((1400, 200)), self.ellipse((1400, 200), (0, 0, 50, 50)), {}, "too long and narrow"),
-                (given, self.ellipse((480, 320), (10, 10, 50, 50)), {"description": "x" * 4001}, "at most 4000")):
+                (given, self.ellipse((480, 320), (10, 10, 50, 50)), {"description": "x" * 4001}, "at most 4000"),
+                (given, Image.fromarray(np.pad(np.full((318, 478), 255, np.uint8), 1)), {}, "too little of the picture")):
             with self.assertRaises(adapter.Stop) as caught:
                 self.fill(picture, mask, **settings)
             self.assertIn(reason, str(caught.exception))
@@ -649,6 +715,12 @@ class Inpainting(WithStandIn):
             adapter.invoke({"capability": "image.generate.inpaint@1", "inputs": {"image": {"path": os.path.join(self.dir, "given.png")},
                             "mask": {"path": os.path.join(self.dir, "mask.png")}}, "settings": {}, "output_dir": self.dir})
         self.assertIn("mask cannot be read", str(caught.exception))
+        frames = [Image.new("L", (480, 320), 0), self.ellipse((480, 320), (180, 110, 300, 220))]
+        frames[0].save(os.path.join(self.dir, "mask.png"), save_all=True, append_images=frames[1:])
+        with self.assertRaises(adapter.Stop) as caught:
+            adapter.invoke({"capability": "image.generate.inpaint@1", "inputs": {"image": {"path": os.path.join(self.dir, "given.png")},
+                            "mask": {"path": os.path.join(self.dir, "mask.png")}}, "settings": {}, "output_dir": self.dir})
+        self.assertIn("several pictures", str(caught.exception))
         self.assertEqual(self.runs, [])
         self.painter = filled((250, 240, 10))
         self.fill(given, self.ellipse((480, 320), (10, 10, 50, 50)), description="\u200b ")          # seen as no description
