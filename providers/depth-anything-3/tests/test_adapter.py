@@ -1,10 +1,12 @@
 """Tests for image.analyze.normals: the geometry with known surfaces, and the real model with drawn pictures."""
 import json
 import os
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
+import zlib
 from unittest import mock
 
 import numpy as np
@@ -263,6 +265,38 @@ class Pictures(WithFolder):
         blank = Image.fromarray(np.full((8, 8), 32896, np.uint16))
         with self.assertRaisesRegex(adapter.Unsuitable, "fully transparent"):
             adapter.open_picture(self.save(blank, transparency=32896))
+
+    def deep(self, rows, key, turned=False):
+        """Writes a PNG with 16 bits for each colour, in which one colour means see-through."""
+        rows = np.array(rows, ">u2")
+        parts = [(b"IHDR", struct.pack(">IIBBBBB", rows.shape[1], rows.shape[0], 16, 2, 0, 0, 0)), (b"tRNS", struct.pack(">3H", *key)),
+                 (b"IDAT", zlib.compress(b"".join(b"\0" + row.tobytes() for row in rows))), (b"IEND", b"")]
+        if turned:
+            exif = Image.Exif()
+            exif[274] = 6
+            parts.insert(1, (b"eXIf", exif.tobytes()[6:]))
+        path = os.path.join(self.dir, "deep.png")
+        with open(path, "wb") as handle:
+            handle.write(b"\x89PNG\r\n\x1a\n")
+            for name, data in parts:
+                handle.write(struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data)))
+        return path
+
+    def test_a_see_through_deep_colour_is_only_that_colour(self):
+        key = (51400, 3084, 1285)
+        almost = [(51401, 3084, 1285), (51400, 3085, 1285), (51400, 3084, 1284), (0, 0, 0)]
+        for turned in (False, True):
+            path = self.deep([[key, *almost]], key, turned)
+            self.assertEqual(list(adapter.open_picture(path)[1].tobytes()), [0, 255, 255, 255, 255], turned)
+        with self.assertRaisesRegex(adapter.Unsuitable, "fully transparent"):
+            adapter.open_picture(self.deep([[key, key]], key))
+
+    def test_a_poster_before_an_animation_is_not_used(self):
+        poster, moving = Image.new("RGBA", (9, 9), (0, 0, 0, 0)), [Image.new("RGBA", (9, 9), colour) for colour in ("red", "blue")]
+        path = self.save(poster, "poster.png", save_all=True, default_image=True, append_images=moving)
+        self.assertEqual(adapter.open_picture(path)[0].getpixel((4, 4)), (255, 0, 0))
+        path = self.save(moving[0], "none.png", save_all=True, append_images=moving[1:])
+        self.assertEqual(adapter.open_picture(path)[0].getpixel((4, 4)), (255, 0, 0))
 
     def test_what_cannot_be_used(self):
         path = os.path.join(self.dir, "broken.png")

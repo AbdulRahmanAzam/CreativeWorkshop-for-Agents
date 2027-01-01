@@ -34,3 +34,5 @@ about 2.2 GB, and more for photos over 50 megapixels.
 
 For a flat texture such as bricks or cloth, use `material.texture.maps`. It finds the small bumps,
 which this does not.
+
+Of an animated picture, only its first frame is used. A separate poster in an animated PNG is skipped.
