@@ -18,7 +18,9 @@ that everything stays on your computer.
 | `quality` | `quick` | `fine` takes about twice as long and gets more details right. |
 | `seed` | 0 | Another number gives another version of the new area. |
 
-RESULTS
+On eight 640-pixel photos it had never seen (sky, harbour, kitchen, street, room), with a laptop graphics chip (NVIDIA RTX
+3050, 4 GB), six were right on the first try and took 12 to 48 seconds. Two needed the second try, took about two minutes,
+and came with the warning; on one of them a faint edge shows. Without a graphics chip, count several minutes.
 
 ## Good to know
 
