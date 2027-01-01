@@ -346,6 +346,24 @@ def continued(picture, _=None):
     return Image.fromarray(pixels[rows][:, columns])
 
 
+def scene(columns, rows):
+    """A sharp pattern that goes on in every direction, to see whether the new area meets the picture exactly."""
+    return 128 + 90 * np.sin(columns / 9.0) * np.cos(rows / 13.0)
+
+
+def continuing(size, left, top):
+    """A model that draws the scene on, from exactly where the picture lies in its frame, as sharp as the frame shows it."""
+    def paint(picture, _):
+        x0, y0, x1, y1 = gray_frame(picture)
+        wide, high = (x1 - x0) / size[0], (y1 - y0) / size[1]
+        start = int(-x0 / wide) - 8, int(-y0 / high) - 8        # in pixels of the picture, from its top left corner
+        columns, rows = np.meshgrid(np.arange(start[0], int((picture.width - x0) / wide) + 9), np.arange(start[1], int((picture.height - y0) / high) + 9))
+        whole = Image.fromarray(np.clip(scene(columns, rows), 0, 255).astype(np.uint8))
+        return whole.resize(picture.size, Image.Resampling.LANCZOS, box=(-x0 / wide - start[0], -y0 / high - start[1],
+                                                                          (picture.width - x0) / wide - start[0], (picture.height - y0) / high - start[1])).convert("RGB")
+    return paint
+
+
 class Extending(WithStandIn):
     def extend(self, picture, name="given.png", **settings):
         path = os.path.join(self.dir, name)
@@ -384,7 +402,7 @@ class Extending(WithStandIn):
 
     def test_large_and_small_pictures(self):
         self.painter = continued
-        for size, whole in (((3000, 2000), (4500, 3000)), ((60, 40), (90, 60)), ((1200, 250), (1800, 374))):
+        for size, whole in (((3000, 2000), (4500, 3000)), ((60, 40), (90, 60)), ((1200, 250), (1800, 376))):
             given = textured(size)
             result, _ = self.extend(given)
             self.assertEqual(result.size, whole)
@@ -403,6 +421,23 @@ class Extending(WithStandIn):
             self.assertEqual(([run["text"] for run in self.runs], bool(warnings)), (list(adapter.TRIES[:runs]), warned))
             self.assertEqual(result.crop((120, 80, 600, 400)).tobytes(), given.tobytes())
 
+    def test_the_new_area_meets_a_large_photo_exactly(self):
+        size, left, top = (1700, 1100), 425, 275
+        columns, rows = np.meshgrid(np.arange(size[0]), np.arange(size[1]))
+        given = Image.fromarray(scene(columns, rows).astype(np.uint8)).convert("RGB")
+        self.painter = continuing(size, left, top)
+        result, warnings = self.extend(given)
+        self.assertEqual((result.size, warnings), ((2550, 1650), []))
+        self.assertLess(int(self.runs[0]["-W"]), 2550)        # one pixel of the frame is about two of the result
+        shade = np.asarray(result.convert("L"), np.float32)
+        for name, band, where in (("left", np.s_[top:top + size[1], left - 6:left], (left - 6, top)),
+                                  ("right", np.s_[top:top + size[1], left + size[0]:left + size[0] + 6], (left + size[0], top)),
+                                  ("top", np.s_[top - 6:top, left:left + size[0]], (left, top - 6)),
+                                  ("bottom", np.s_[top + size[1]:top + size[1] + 6, left:left + size[0]], (left, top + size[1]))):
+            part = shade[band]
+            columns, rows = np.meshgrid(np.arange(part.shape[1]) + where[0] - left, np.arange(part.shape[0]) + where[1] - top)
+            self.assertLess(float(np.abs(part - scene(columns, rows).astype(np.uint8)).mean()), 2.5, name)
+
     def test_the_checks_tell_a_good_result_from_a_bad_one(self):
         canvas = Image.new("RGB", (720, 480), adapter.GRAY)
         canvas.paste(textured((480, 320)), (120, 80))
@@ -413,6 +448,40 @@ class Extending(WithStandIn):
         for shift in ((3, 0), (0, 3), (5, 5)):
             shifted = good.transform(good.size, Image.Transform.AFFINE, (1, 0, shift[0], 0, 1, shift[1]))
             self.assertGreater(adapter.moved(canvas, shifted, inner), adapter.MOVED, shift)
+
+    def test_the_better_try_is_kept_and_each_gets_the_same_settings(self):
+        bars = lambda picture, run: picture
+        shifted = lambda picture, run: continued(picture).transform(picture.size, Image.Transform.AFFINE, (1, 0, 4, 0, 1, 0))
+        lower = lambda picture, run: continued(picture) if run == 2 else self.gray_below(continued(picture))
+        for painter, settings, warned, far in (((lambda picture, run: shifted(picture, run) if run == 1 else bars(picture, run)), {}, True, "picture"),
+                                               (lower, {}, False, "picture"),
+                                               ((lambda picture, run: bars(picture, run) if run == 1 else continued(picture)),
+                                                {"description": "A quiet lake", "quality": "fine", "seed": 7}, False, "picture")):
+            self.painter, self.runs = painter, []
+            given = textured((480, 320))
+            result, warnings = self.extend(given, **settings)
+            self.assertEqual((len(self.runs), bool(warnings)), (2, warned))
+            self.assertGreater(max(abs(value - 128) for value in result.getpixel((0, 0))), 40, "the new area comes from the better try")
+            for run in self.runs:
+                self.assertEqual((run["--steps"], run["--seed"]), (("4", "7") if settings else ("2", "0")))
+                self.assertTrue(run["text"].endswith(" The new area shows: A quiet lake") == bool(settings))
+
+    def gray_below(self, picture):
+        x0, y0, x1, y1 = (120, 80, 600, 400)
+        picture.paste(adapter.GRAY, (0, y1, picture.width, picture.height))
+        return picture
+
+    def test_the_largest_frames_keep_to_a_million_pixels(self):
+        self.painter = continued
+        for size, settings, whole in (((410, 2436), {"aspect": "431:2436"}, (431, 2436)), ((1, 1), {}, (3, 3)), ((10, 10), {}, (16, 16)),
+                                      ((1000, 1000), {"aspect": ".5"}, (1000, 2000)), ((480, 320), {"aspect": "16X9"}, (569, 320)),
+                                      ((480, 320), {"aspect": "16\u00d79.0"}, (569, 320))):
+            given = textured(size) if min(size) > 1 else Image.new("RGB", size, "red")
+            self.painter = continued if min(size) > 10 else (lambda picture, run: textured(picture.size))    # not one color
+            result, _ = self.extend(given, **settings)
+            self.assertEqual(result.size, whole, settings)
+            sides = int(self.runs[-1]["-W"]), int(self.runs[-1]["-H"])
+            self.assertTrue(sides[0] * sides[1] <= 1024 * 1024 and min(sides) >= 256 and not sides[0] % 16 and not sides[1] % 16, sides)
 
     def test_the_light_at_the_edge_is_matched(self):
         self.painter = lambda picture, run: Image.eval(continued(picture), lambda value: min(255, value + 40))
@@ -434,7 +503,11 @@ class Extending(WithStandIn):
                                        ((480, 320), {"aspect": "7:1"}, "too long and narrow"), ((480, 320), {"aspect": "3:2"}, "already"),
                                        ((3000, 2700), {"left": 200, "right": 200, "top": 200, "bottom": 200}, "more than 40 million"),
                                        ((1000, 200), {"left": 200, "right": 200, "top": 0, "bottom": 0}, "too long and narrow"),
-                                       ((480, 320), {"description": "  "}, None)):
+                                       ((8, 1500), {"aspect": "1:1"}, "too long and narrow"),
+                                       ((480, 320), {"aspect": "\u0661\u0666:\u0669"}, "cannot be read"),
+                                       ((480, 320), {"aspect": "1" * 400 + ":" + "1" * 400}, "cannot be read"),
+                                       ((481, 320), {"aspect": "3:2"}, "already"), ((1920, 1081), {"aspect": "16:9"}, "already"),
+                                       ((480, 320), {"description": "  "}, None), ((480, 320), {"description": "\u200b\x00"}, None)):
             if reason is None:
                 self.painter = continued
                 self.extend(textured(size), **settings)         # an empty description is no description
@@ -442,7 +515,7 @@ class Extending(WithStandIn):
             with self.assertRaises(adapter.Stop) as caught:
                 self.extend(Image.new("RGB", size, "white"), **settings)
             self.assertIn(reason, str(caught.exception))
-        self.assertEqual(len(self.runs), 1)
+        self.assertEqual([run["text"] for run in self.runs], [adapter.TRIES[0]] * 2)
 
 
 class TheProgram(WithFolder):

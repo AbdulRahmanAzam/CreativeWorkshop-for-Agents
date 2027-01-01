@@ -297,7 +297,7 @@ TRIES = ("Replace the gray bars with more of the same scene. The photo between t
          "size and light. Lines, ground, buildings and sky run on from it without a seam.",
          "Remove the gray bars. Show the complete scene that the camera would have seen with a wider lens. Objects cut off at "
          "the edge are completed.")
-MOVED, LINE = 0.32, 1.05    # above these, the picture moved or has a hard line at its edge: measured on 50 trial pictures
+MOVED, LINE = 0.32, 1.15    # above these, the picture moved or has a hard line at its edge: measured on 50 trial pictures
 LARGEST = 40_000_000        # pixels in a result
 GRAY = (128, 128, 128)
 
@@ -307,20 +307,23 @@ def sides(picture, settings):
     width, height = picture.size
     aspect = str(settings.get("aspect", "")).strip()
     if aspect:
-        found = re.fullmatch(r"(\d+(?:\.\d+)?)\s*[:/x]\s*(\d+(?:\.\d+)?)", aspect)
-        if not found or not float(found[1]) or not float(found[2]):
+        found = re.fullmatch(r"(\d*\.?\d+)(?:\s*[:/x\u00d7]\s*(\d*\.?\d+))?", aspect, re.I | re.A)
+        numbers = [float(found[1]), float(found[2] or 1)] if found else []
+        if not numbers or not all(math.isfinite(number) and number > 0 for number in numbers):
             raise Stop("input.invalid", f"the proportions {aspect!r} cannot be read", "write them as two numbers, such as 16:9 or 1:1")
-        goal = float(found[1]) / float(found[2])
+        goal = numbers[0] / numbers[1]
         if not 1 / 6 <= goal <= 6:
             raise Stop("input.invalid", "the proportions are too long and narrow", "choose proportions up to 6:1")
         across, down = max(width, round(height * goal)), max(height, round(width / goal))
-        if (across, down) == (width, height):
-            raise Stop("input.invalid", "the picture has these proportions already",
+        if across - width <= width / 100 and down - height <= height / 100:       # a run of the model for a line or two
+            raise Stop("input.invalid", "the picture has these proportions already, or nearly",
                        "choose other proportions, or say how much to add on each side")
         left, top = (across - width) // 2, (down - height) // 2
         return left, top, across - width - left, down - height - top
-    added = [round(settings.get(name, 25) / 100 * side)
-             for name, side in (("left", width), ("top", height), ("right", width), ("bottom", height))]
+    added = []
+    for name, side in (("left", width), ("top", height), ("right", width), ("bottom", height)):
+        share = settings.get(name, 25)
+        added.append(max(1, math.floor(share / 100 * side + 0.5)) if share else 0)      # at least a pixel where something was asked
     if not any(added):
         raise Stop("input.invalid", "nothing would be added", "add something on at least one side, or give proportions such as 16:9")
     return tuple(added)
@@ -338,17 +341,17 @@ def moved(canvas, made, inner):
 
 
 def line(made, inner):
-    """How much sharper the step at the edge of the picture is than the steps inside it, about 1 or less when it joins well."""
+    """How much sharper the step at the edge of the picture is than the steps near it on both sides, 1 or less when it joins."""
     gray = np.asarray(made.convert("L").filter(ImageFilter.GaussianBlur(1)), np.float32)
     x0, y0, x1, y1 = inner
     found = []
-    for edge, inside, start, axis in ((y0, range(y0 + 3, min(y0 + 40, y1)), y0 > 2, 0), (y1, range(max(y1 - 40, y0 + 1), y1 - 3), y1 < gray.shape[0] - 2, 0),
-                                      (x0, range(x0 + 3, min(x0 + 40, x1)), x0 > 2, 1), (x1, range(max(x1 - 40, x0 + 1), x1 - 3), x1 < gray.shape[1] - 2, 1)):
-        if not start or not inside:
+    for edge, axis, length in ((y0, 0, gray.shape[0]), (y1, 0, gray.shape[0]), (x0, 1, gray.shape[1]), (x1, 1, gray.shape[1])):
+        near = [at for at in range(edge - 24, edge + 25) if 3 <= abs(at - edge) and 1 <= at < length]
+        if not 3 <= edge <= length - 3 or len(near) < 8:        # no new area on this side, or too little of it to judge
             continue
         step = (lambda at: np.abs(gray[at, x0:x1] - gray[at - 1, x0:x1]).mean()) if axis == 0 else \
             (lambda at: np.abs(gray[y0:y1, at] - gray[y0:y1, at - 1]).mean())
-        found.append(float(step(edge) / (np.median([step(at) for at in inside]) + 1)))
+        found.append(float(step(edge) / (np.percentile([step(at) for at in near], 75) + 1)))
     return max(found, default=0.0)
 
 
@@ -372,16 +375,19 @@ def seamless(canvas, made, inner):
     inside = np.zeros(given.shape[:2], np.float32)
     inside[inner[1]:inner[3], inner[0]:inner[2]] = 1
     difference, fill = (given - drawn) * inside[..., None], np.zeros_like(given)
-    for radius in (128, 64, 32, 16, 8, 4, 2):           # from far to near, each nearer one where it knows enough
+    size = max(given.shape[:2]) / 1024                  # as far, in proportion, in a small frame as in a large one
+    for radius in sorted({max(1, round(radius * size)) for radius in (128, 64, 32, 16, 8, 4, 2)}, reverse=True):     # far to near
         weight = _blur(inside, radius)
         sure = np.minimum(weight * 3, 1)[..., None]
         fill = fill * (1 - sure) + _blur(difference, radius) / np.maximum(weight, 1e-3)[..., None] * sure
-    return Image.fromarray(np.clip(drawn + fill, 0, 255).round().astype(np.uint8))
+    return np.clip(drawn + fill, 0, 255).round().astype(np.uint8)
 
 
 def outpaint(inputs, settings, output_dir):
     picture = open_picture(inputs["image"]["path"])
     width, height = picture.size
+    if max(picture.size) > 6 * min(picture.size):
+        raise Stop("input.unsuitable", "the picture is too long and narrow", "cut it into parts that are at most six times as long as they are wide")
     left, top, right, bottom = sides(picture, settings)
     whole = width + left + right, height + top + bottom
     if whole[0] * whole[1] > LARGEST:
@@ -389,8 +395,12 @@ def outpaint(inputs, settings, output_dir):
                    "add less, or make the picture smaller first")
     if max(whole) > 6 * min(whole):
         raise Stop("input.unsuitable", "the result would be too long and narrow", "add less, so that it is at most six times as long as it is wide")
-    wish = str(settings.get("description", "")).strip()
-    hint = f" The new area shows: {clean(wish, 'description', 'say what the new area should show')}" if wish else ""
+    hint = ""
+    try:
+        hint = " The new area shows: " + clean(str(settings.get("description", "")), "description", "say what the new area should show")
+    except Stop as error:
+        if error.code != "text.empty":         # no description, or only signs that cannot be seen: the scene goes on
+            raise
     # the model draws at most about a million pixels, and at least 256 on the shorter side
     scale = max(min(1, math.sqrt(MOST / (whole[0] * whole[1]))), SHORTEST / min(whole))
     across, down = (max(GRID, round(side * scale / GRID) * GRID) for side in whole)
@@ -404,12 +414,19 @@ def outpaint(inputs, settings, output_dir):
     for wording in TRIES:
         made = picture_from(wording + hint, across, down, settings, output_dir, canvas)
         badness = max(moved(canvas, made, inner) / MOVED, line(made, inner) / LINE)
+        badness = math.inf if math.isnan(badness) else badness
         if best is None or badness < best[0]:
             best = badness, made
         if badness <= 1:
             break
     badness, made = best
-    result = seamless(canvas, made, inner).resize(whole, Image.Resampling.LANCZOS)
+    # Map the frame back so that the place where the model saw the picture lands exactly where it is pasted: the inner box
+    # was rounded to whole pixels, and in a large photo one pixel of the frame is several of the result.
+    x0, y0, x1, y1 = inner
+    wide, high, rim = (x1 - x0) / width, (y1 - y0) / height, 4
+    frame = Image.fromarray(np.pad(seamless(canvas, made, inner), ((rim, rim), (rim, rim), (0, 0)), mode="edge"))
+    result = frame.resize(whole, Image.Resampling.LANCZOS, box=(rim + x0 - left * wide, rim + y0 - top * high,
+                                                             rim + x0 + (whole[0] - left) * wide, rim + y0 + (whole[1] - top) * high))
     result.paste(picture, (left, top))      # the picture itself exactly as it was
     answer = save(result, "compositeWithTrainedAlgorithmicMedia", output_dir)
     if badness > 1:

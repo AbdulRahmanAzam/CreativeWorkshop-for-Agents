@@ -11,7 +11,7 @@ settings:
   top:         { type: integer, minimum: 0, maximum: 200, default: 25, description: "how much to add at the top, as a percentage of the picture's height" }
   bottom:      { type: integer, minimum: 0, maximum: 200, default: 25, description: "how much to add at the bottom, as a percentage of the picture's height" }
   aspect:      { type: string, default: "", description: "the proportions of the result, such as 16:9 or 1:1; the picture is then extended evenly on two sides to reach them, and the four settings above are not used" }
-  description: { type: string, default: "", maxLength: 2000, description: "what the new area should show, if you want to say; by default it continues the scene" }
+  description: { type: string, default: "", maxLength: 4000, description: "what the new area should show, if you want to say; by default it continues the scene" }
   quality:     { type: string, enum: [quick, fine], default: quick, description: "fine takes about twice as long and gets more details right" }
   seed:        { type: integer, minimum: 0, maximum: 2147483647, default: 0, description: "another number gives another version of the new area" }
 deterministic: true
