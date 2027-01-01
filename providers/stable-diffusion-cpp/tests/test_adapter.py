@@ -466,6 +466,15 @@ class Extending(WithStandIn):
                 self.assertEqual((run["--steps"], run["--seed"]), (("4", "7") if settings else ("2", "0")))
                 self.assertTrue(run["text"].endswith(" The new area shows: A quiet lake") == bool(settings))
 
+    def test_a_warning_only_when_both_tries_are_over_a_limit(self):
+        self.painter = continued
+        for moved, line, runs, warned in ((1.2, 0.5, 2, True), (0.9, 1.1, 2, True), (0.99, 0.99, 1, False), (0.5, 0.5, 1, False)):
+            self.runs = []
+            with mock.patch.object(adapter, "moved", lambda *_: moved * adapter.MOVED), \
+                    mock.patch.object(adapter, "line", lambda *_: line * adapter.LINE):
+                _, warnings = self.extend(textured((480, 320)))
+            self.assertEqual((len(self.runs), bool(warnings)), (runs, warned), (moved, line))
+
     def gray_below(self, picture):
         x0, y0, x1, y1 = (120, 80, 600, 400)
         picture.paste(adapter.GRAY, (0, y1, picture.width, picture.height))
