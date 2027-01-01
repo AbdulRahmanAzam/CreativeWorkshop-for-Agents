@@ -16,8 +16,10 @@ downloads a model of about 320 MB. After that everything stays on your computer.
 ## Get a good result
 
 - Cut the picture to one formula, or to a few lines that belong together. Words around it are read as
-  part of the formula.
-- Hold the camera straight above the paper, in even light. Dark screens and blackboards work too.
+  part of the formula. Lines below each other stay separate lines.
+- Leave a little empty paper around it. Keep the edge of the table out of the picture.
+- Hold the camera straight above the paper. Dark screens, blackboards and soft shadows are fine.
+- Use plain or ruled paper. The lines of squared paper are often read as a table.
 - Always compare the result with the picture. Signs that were hard to read are named in a warning, but
   not every mistake is noticed.
 

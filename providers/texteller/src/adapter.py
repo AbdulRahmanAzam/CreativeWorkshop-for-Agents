@@ -14,7 +14,7 @@ SIDE = 448              # the model sees a square of this size, with the formula
 MOST = 1000             # pieces of LaTeX in an answer; the model knows places for 1024
 START, END = 0, 2       # the numbers of the pieces that open and close an answer
 DOUBT = 0.6             # below this the model was torn between two readings
-MUCH = 0.35             # of 368 pictures of formulas, few are covered with more ink than this; most photos are
+MUCH = 0.2              # formulas on paper cover about a twentieth of the picture, and photos of other things far more
 _LOADED = {}
 
 
@@ -95,48 +95,68 @@ def open_picture(path):
     if cover is not None:
         if cover.getextrema()[1] == 0:
             raise Unsuitable("the picture is fully transparent", "use a picture with something in it")
-        light = np.average(np.asarray(picture.convert("L")), weights=np.asarray(cover)) > 127       # white writing
-        picture = Image.composite(picture, Image.new("RGB", picture.size, "black" if light else "white"), cover)
+        solid = np.asarray(cover) > 127
+        if solid.mean() > 0.5:          # a card or a window with its own paper, and nothing around it
+            behind = tuple(int(shade) for shade in np.median(np.asarray(picture)[solid], axis=0))
+        else:
+            behind = "black" if np.average(np.asarray(picture.convert("L")), weights=np.asarray(cover)) > 127 else "white"
+        picture = Image.composite(picture, Image.new("RGB", picture.size, behind), cover)
     return picture
 
 
-def _even(grey):
-    """Takes shadows off the paper: every part is compared with the brightest of its surroundings."""
+def _ground(grey):
+    """The shade of the paper or screen at every point: the middle one of its surroundings."""
     picture = Image.fromarray(grey.astype(np.uint8))
     small = picture.copy()
     small.thumbnail((96, 96), Image.Resampling.BOX)
-    light = small.filter(ImageFilter.MaxFilter(9)).filter(ImageFilter.GaussianBlur(5))
-    light = np.asarray(light.resize(picture.size, Image.Resampling.BICUBIC), np.float32)
-    return np.clip(grey / np.maximum(light, 1), 0, 1) * 255
+    ground = small.filter(ImageFilter.MedianFilter(21)).filter(ImageFilter.GaussianBlur(3))
+    return np.asarray(ground.resize(picture.size, Image.Resampling.BICUBIC), np.float32)
+
+
+def _inside(ink):
+    """Where the picture is without a frame around it: (top, bottom, left, right)"""
+    top, left, (bottom, right) = 0, 0, ink.shape
+    while bottom - top > 2 and right - left > 2:
+        part = ink[top:bottom, left:right]
+        if min(part[0].mean(), part[-1].mean(), part[:, 0].mean(), part[:, -1].mean()) < 0.9:
+            break
+        top, bottom, left, right = top + 1, bottom - 1, left + 1, right - 1
+    return top, bottom, left, right
 
 
 def look(picture):
-    """The formula alone, dark on white, as the numbers the model is given."""
+    """The formula alone, dark on white, as the numbers the model is given, and how much of the picture is not paper."""
     grey = np.asarray(picture.convert("L"), np.float32)
-    rim = np.concatenate([grey[0], grey[-1], grey[:, 0], grey[:, -1]])
-    if np.median(rim) < 110 and np.median(grey) < 128:          # a dark screen or a blackboard
-        grey, rim = 255 - grey, 255 - rim
-    if np.ptp(np.percentile(rim, (10, 90))) > 20:
-        grey = _even(grey)
+    top, bottom, left, right = _inside(abs(grey - np.median(grey)) > 30)
+    grey = grey[top:bottom, left:right]
+    ground = _ground(grey)
+    apart = grey - ground
+    if np.maximum(apart - 12, 0).sum() > np.maximum(-apart - 12, 0).sum():      # a dark screen or a blackboard
+        grey, ground = 255 - grey, 255 - ground
+    if np.ptp(np.percentile(ground, (5, 95))) > 20:     # shadows
+        grey = np.clip(grey / np.maximum(ground, 1), 0, 1) * 255
     paper = np.median(grey)
+    busy = float((abs(grey - paper) > 25).mean()) if min(grey.shape) > 60 else 0    # a small picture can be all ink
     # a line is dark over a few pixels side by side, a speck is not
     around = np.asarray(Image.fromarray(grey.astype(np.uint8)).filter(ImageFilter.BoxBlur(1)), np.float32)
-    dark = grey[around < paper - 12]
+    brighter = grey[grey > paper]           # the grain of the paper, where there is no ink
+    grain = 0.6 * float((brighter - paper).mean()) if brighter.size else 0
+    dark = grey[around < paper - max(12, 5 * grain)]
+    if not dark.size:
+        dark = grey[grey < paper - max(40, 15 * grain)]
     if not dark.size:
         raise Unsuitable("there is no formula to be seen in the picture", "use a picture with dark writing on light paper, or light on dark")
     ink = np.percentile(dark, 10)
-    edge = paper - max(12, 0.2 * (paper - ink))
-    rows, columns = np.where((around < edge) & (grey < edge))
-    if not rows.size:
-        rows, columns = np.where(around < edge)
-    grey = np.clip((grey - ink) / max(paper - ink, 12), 0, 1) * 255
+    deep = paper - ink
+    rows, columns = np.where(((around < paper - max(12, 0.08 * deep, min(5 * grain, 0.3 * deep))) & (grey < paper - 12)) | (grey < paper - max(0.5 * deep, 12)))
+    grey = np.clip((grey - ink) / max(deep, 12), 0, 1) * 255
     grey = grey[rows.min():rows.max() + 1, columns.min():columns.max() + 1]
     scale = min(SIDE / grey.shape[1], SIDE / grey.shape[0])
     size = [max(1, int(length * scale)) for length in grey.shape[::-1]]
     small = Image.fromarray(grey.astype(np.uint8)).resize(size, Image.Resampling.BICUBIC if scale > 1 else Image.Resampling.BOX)
     given = np.zeros((1, 1, SIDE, SIDE), np.float32)
     given[0, 0, :size[1], :size[0]] = (np.asarray(small, np.float32) / 255 - 0.9545467) / 0.15394445
-    return given
+    return given, busy
 
 
 def write(given):
@@ -160,37 +180,48 @@ def write(given):
         if last == END:
             return pieces, sure, True
         pieces.append(last)
+        if any(pieces[-120:-step] == pieces[-120 + step:] for step in range(1, 21)) and len(pieces) >= 120:
+            break                           # it says the same again and again
     return pieces, sure, False
 
 
 def tidy(latex):
     """The formula without the brackets around it and without spaces that mean nothing."""
-    latex = re.sub(r"^\s*\\[\[(]|\\[\])]\s*$", "", latex.strip())
+    latex = re.sub(r"\\begin\{(equation|displaymath|math)\*?\}|\\end\{(equation|displaymath|math)\*?\}", " ", latex)
+    latex = re.sub(r"\\(begin|end)\{(align|gather)\*?\}", r"\\\1{\2ed}", latex)
+    lines = [line.strip() for line in re.split(r"(?<!\\)\\[\[\]()]", latex)]
+    lines = [line for line in lines if line]
+    latex = lines[0] if len(lines) == 1 else r"\begin{gathered} " + r" \\ ".join(lines) + r" \end{gathered}" if lines else ""
     latex = re.sub(r"(\\[bB]ig+[lr]?)\s*\{\s*(\\[{}|]|[^\s{}\\a-zA-Z])\s*\}", r"\1\2", latex)
     latex = re.sub(r"(\\[bB]ig+[lr]?)\s*\{\s*(\\[a-zA-Z]+)\s*\}", r"\1\2 ", latex)
-    kept = re.split(r"(\\(?:text|mbox|textrm|textbf|textit)\s*\{[^{}]*\})", latex)
+    kept = re.split(r"(\\(?:text[a-z]*|mbox)\s*\{[^{}]*\})", latex)
     for n in range(0, len(kept), 2):
         kept[n] = re.sub(r"(?<!\\)\s+(?=[}^_&,;]|\\[a-zA-Z])|(?<=[{^_&])\s+", "", re.sub(r"\s+", " ", kept[n]))
-    return "".join(kept).strip()
+    return re.sub(r"(\s|\\\\|\\(?=\s*$))+$", "", "".join(kept)).strip()
+
+
+def whole(latex):
+    """Whether everything that is opened is closed again."""
+    plain = re.sub(r"\\\\|\\[{}]", "", latex)
+    words = re.findall(r"\\(left|right|begin|end)(?![a-zA-Z])", plain)
+    return (plain.count("{"), words.count("left"), words.count("begin")) == (plain.count("}"), words.count("right"), words.count("end"))
 
 
 def read(picture):
     """(LaTeX, the least certainty, warnings)"""
-    given = look(picture)
+    given, busy = look(picture)
     pieces, sure, ended = write(given)
     words = _model()["pieces"]
     latex = tidy(words.decode(pieces, skip_special_tokens=True))
     if not latex:
         raise Unsuitable("no formula could be read in the picture", "cut the picture to one formula, with little around it")
     warnings = []
-    used = given[0, 0] < 0.84 / 0.15394445 - 0.9545467 / 0.15394445
-    rows, columns = np.where(used)
-    if rows.size and used[:rows.max() + 1, :columns.max() + 1].mean() > MUCH:
+    if busy > MUCH:
         warnings.append("This may not be a formula: most of the picture is dark or coloured. Cut it to the formula alone.")
-    if not ended or latex.count("{") - latex.count("\\{") != latex.count("}") - latex.count("\\}"):
+    if not ended or not whole(latex):
         warnings.append("The formula is too long or too unclear, so it is not complete. Cut the picture into parts.")
     doubtful = [words.decode([piece]).strip() for piece, chance in zip(pieces, sure) if chance < DOUBT]
-    doubtful = [word for word in dict.fromkeys(doubtful) if re.search(r"[^\s{}\[\]\\]", word)]
+    doubtful = [word for word in dict.fromkeys(doubtful) if re.search(r"[^\s{}]", re.sub(r"[.,]?\\[\[\]()]", "", word))]
     if doubtful:
         more = f" and {len(doubtful) - 4} more" if len(doubtful) > 5 else ""
         warnings.append("Compare the result with the picture. Hard to read: " + "  ".join(doubtful[:4 if more else 5]) + more)

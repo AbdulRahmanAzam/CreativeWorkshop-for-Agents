@@ -1,6 +1,6 @@
 capability: document.ocr.formula
 version: 1.0.0
-summary: Turn a picture of a math formula or equation into LaTeX, from a screenshot, a scan or a photo of handwriting. For homework, papers and slides, without typing it again.
+summary: Read a printed or handwritten math formula or equation in a picture and turn it into LaTeX, from a screenshot, a scan or a photo.
 inputs:
   image: { type: Image, primary: true, description: "one formula, or a few lines that belong together, without text around it" }
 outputs:

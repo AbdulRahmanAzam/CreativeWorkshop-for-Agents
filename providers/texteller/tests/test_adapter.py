@@ -51,6 +51,19 @@ class Tidy(unittest.TestCase):
                 expected = r"\begin{array}{cc} a&b \\ c&d\end{array}"
             self.assertEqual(got, expected, given)
 
+    def test_lines_and_surroundings(self):
+        for given, expected in ((r"\[a=1\] \[b=2\]", r"\begin{gathered} a=1 \\ b=2\end{gathered}"), (r"\[a \\[2pt] b\]", r"a \\[2pt] b"),
+                                (r"\begin{align*}a&=b\\c&=d\end{align*}", r"\begin{aligned}a&=b\\c&=d\end{aligned}"),
+                                (r"\begin{equation}x\end{equation}", "x"), (r"\[x\ \]", "x"), (r"\[x \\ \]", "x"), (r"\[x\,\]", r"x\,"),
+                                (r"\[\{a\}\]", r"\{a\}"), (r"\[\alpha\]", r"\alpha"), (r"\[\textsf{ a b } c\]", r"\textsf{ a b } c"), (r"\[\]", "")):
+            self.assertEqual(adapter.tidy(given), expected, given)
+
+    def test_what_is_opened_is_closed(self):
+        for latex in (r"\frac{a}{b}", r"\{a", r"a\\{b}", r"\left( x \right]", r"\leftarrow", r"\begin{array}{c} a \end{array}"):
+            self.assertTrue(adapter.whole(latex), latex)
+        for latex in (r"\frac{a", r"a\\{b", r"\left( x", r"\begin{array}{c} a", "x}"):
+            self.assertFalse(adapter.whole(latex), latex)
+
 
 class WhatTheModelIsGiven(unittest.TestCase):
     def drawn(self, paper=255, ink=0, size=(300, 100), box=(50, 40, 250, 60)):
@@ -59,7 +72,7 @@ class WhatTheModelIsGiven(unittest.TestCase):
         return picture.convert("RGB")
 
     def given(self, picture):
-        got = adapter.look(picture)
+        got, _ = adapter.look(picture)
         self.assertEqual((got.shape, got.dtype), ((1, 1, 448, 448), np.float32))
         return got[0, 0] * 0.15394445 + 0.9545467
 
@@ -72,9 +85,9 @@ class WhatTheModelIsGiven(unittest.TestCase):
         np.testing.assert_allclose(tall[:, 45:], 0.9545467, atol=1e-5)
 
     def test_light_on_dark_and_faint_writing_look_the_same(self):
-        expected = adapter.look(self.drawn())
-        for paper, ink in ((0, 255), (30, 200), (250, 190), (200, 90)):
-            np.testing.assert_allclose(adapter.look(self.drawn(paper, ink)), expected, atol=0.05, err_msg=str((paper, ink)))
+        expected = adapter.look(self.drawn())[0]
+        for paper, ink in ((0, 255), (30, 200), (250, 190), (200, 90), (120, 255), (140, 250)):
+            np.testing.assert_allclose(adapter.look(self.drawn(paper, ink))[0], expected, atol=0.05, err_msg=str((paper, ink)))
 
     def test_small_pictures_are_enlarged_smoothly_and_large_ones_are_averaged(self):
         lines = np.full((1000, 2000), 255, np.uint8)
@@ -95,6 +108,41 @@ class WhatTheModelIsGiven(unittest.TestCase):
         for place in ((5, 5), (290, 90), (150, 8)):
             specks.putpixel(place, (200, 200, 200))
         np.testing.assert_allclose(self.given(specks), expected, atol=0.02)
+
+    def test_a_frame_is_left_out(self):
+        for paper, ink in ((255, 0), (0, 255)):
+            expected = adapter.look(self.drawn(paper, ink))[0]
+            for wide in (1, 3, 10, 20):
+                framed = ImageOps.expand(self.drawn(paper, ink), wide, (ink,) * 3)
+                np.testing.assert_allclose(adapter.look(framed)[0], expected, atol=0.05, err_msg=str((paper, wide)))
+        bar = Image.new("RGB", (200, 60), "white")          # a line over the whole width is no frame
+        bar.paste("black", (0, 0, 200, 4))
+        bar.paste("black", (90, 20, 110, 60))
+        self.assertLess(self.given(bar)[:6, :448].max(), 0.01)
+
+    def test_dots_and_pale_signs_are_kept(self):
+        plain = self.drawn(box=(50, 50, 250, 60))
+        height = np.where((self.given(plain) < 0.5).any(1))[0].max()
+        for shade, size in ((0, 1), (80, 2), (210, 12)):
+            dotted = plain.copy()
+            dotted.paste((shade,) * 3, (100, 20, 100 + size, 20 + size))
+            self.assertGreater(np.where((self.given(dotted) < 0.5).any(1))[0].max(), 2.5 * height, (shade, size))
+
+    def test_grain_of_the_paper_is_not_writing(self):
+        grain = np.random.default_rng(1).normal(0, 13, (300, 900))
+        picture = np.asarray(self.drawn(215, 60, (900, 300), (150, 120, 750, 180)).convert("L")) + grain
+        picture = np.clip(picture, 0, 255).astype(np.uint8)
+        got = self.given(Image.fromarray(picture))
+        self.assertLess(got[3:41, 3:445].max(), 0.5)
+        self.assertGreater(got[48:].min(), 0.9)
+        picture[30, 400] = 0                                # but a dark dot is
+        self.assertGreater(np.where((self.given(Image.fromarray(picture)) < 0.5).any(1))[0].max(), 90)
+
+    def test_how_much_is_not_paper(self):
+        self.assertAlmostEqual(adapter.look(self.drawn())[1], 200 * 20 / 30000, delta=0.01)
+        self.assertAlmostEqual(adapter.look(self.drawn(200, 120))[1], 200 * 20 / 30000, delta=0.01)
+        self.assertEqual(adapter.look(self.drawn(size=(60, 30), box=(5, 12, 50, 18)))[1], 0)
+        self.assertGreater(adapter.look(Image.open(os.path.join(os.path.dirname(FORMULA), "codes.png")).convert("RGB"))[1], adapter.MUCH)
 
     def test_nothing_to_read(self):
         for shade in (0, 120, 255):
@@ -132,7 +180,7 @@ class TheAnswer(WithFolder):
         picture = mock.Mock()
         picture.run.return_value = ["seen"]
         with mock.patch.dict(adapter._LOADED, {"picture": picture, "text": text, "pieces": pieces}, clear=True), \
-                mock.patch.object(adapter, "look", return_value=np.full((1, 1, 448, 448), 0.3, np.float32)):
+                mock.patch.object(adapter, "look", return_value=("given", 0.0)):
             return adapter.read(None), text.asked
 
     def test_each_piece_is_asked_for_with_what_came_before(self):
@@ -152,7 +200,8 @@ class TheAnswer(WithFolder):
         (latex, certainty, warnings), _ = self.answer([torn, [0, 0, 0, 20, 0, 0], torn, [0, 0, 20, 0, 0, 0]], {3: "x", 4: r"\kappa "})
         self.assertEqual(latex, r"\kappa x\kappa")
         self.assertAlmostEqual(certainty, 0.52, delta=0.02)
-        self.assertEqual(len(warnings), 1)
+        (_, _, none), _ = self.answer([[0, 0, 0, 10, 8], [0, 0, 20, 0, 0]], {3: "x"})          # 88 to 12
+        self.assertEqual((len(warnings), none), (1, []))
         self.assertTrue(warnings[0].endswith(r"Hard to read: \kappa"), warnings)
         words = {n: "abcdefgh"[n - 3] for n in range(3, 11)}
         scores = [[0, 0, 0] + [5.1 if n == step else 5 if n == step + 1 else 0 for n in range(8)] for step in range(7)]
@@ -171,15 +220,21 @@ class TheAnswer(WithFolder):
             self.answer([[0, 0, 20]])
 
     def test_a_picture_full_of_ink_is_doubted(self):
-        for share, count in ((0.2, 0), (0.5, 1)):
-            given = np.full((1, 1, 448, 448), 0.3, np.float32)
-            given[0, 0, :100, :int(448 * share)] = -6
-            given[0, 0, 99, 447] = -6
-            with mock.patch.object(adapter, "look", return_value=given), mock.patch.object(adapter, "write", return_value=([3], [1.0], True)), \
+        for busy, count in ((0.12, 0), (0.3, 1)):
+            with mock.patch.object(adapter, "look", return_value=("given", busy)), mock.patch.object(adapter, "write", return_value=([3], [1.0], True)), \
                     mock.patch.object(adapter, "_model", return_value={"pieces": mock.Mock(decode=lambda *_, **__: "x")}):
                 warnings = adapter.read(None)[2]
-            self.assertEqual(len(warnings), count, share)
+            self.assertEqual(len(warnings), count, busy)
             self.assertTrue(all("may not be a formula" in warning for warning in warnings))
+
+    def test_it_stops_when_it_says_the_same_again_and_again(self):
+        (_, _, warnings), asked = self.answer([[0, 0, 0, 20, 0], [0, 0, 0, 0, 20]] * 300, {3: "x", 4: "+"})
+        self.assertEqual(len(asked), 120)
+        self.assertIn("not complete", warnings[0])
+
+    def test_the_brackets_around_it_are_not_called_hard_to_read(self):
+        (_, _, warnings), _ = self.answer([[0, 0, 0, 20, 0], [0, 0, 0, 5, 5.1], [0, 0, 20, 0, 0]], {3: "x", 4: r".\]"})
+        self.assertEqual(warnings, [])
 
     def test_what_is_put_around_it(self):
         with mock.patch.object(adapter, "read", return_value=("x^{2}", 0.9876, [])):
@@ -241,7 +296,7 @@ class Pictures(WithFolder):
             with self.subTest(key=key):
                 samples = np.array([[key, 10000, 32897, 65534]], dtype=np.uint16)
                 seen = adapter.open_picture(self.save(Image.fromarray(samples), transparency=key))
-                self.assertEqual(list(seen.convert("L").get_flattened_data()), [0, 39, 128, 255])       # light, so on black
+                self.assertEqual(list(seen.convert("L").get_flattened_data()), [128, 39, 128, 255])     # on the middle one of the others
         blank = Image.fromarray(np.full((8, 8), 32896, dtype=np.uint16))
         with self.assertRaisesRegex(adapter.Unsuitable, "fully transparent"):
             adapter.open_picture(self.save(blank, transparency=32896))
@@ -257,6 +312,13 @@ class Pictures(WithFolder):
             picture.paste(ink, (20, 10, 40, 20))
             seen = adapter.open_picture(self.save(picture))
             self.assertEqual((seen.getpixel((2, 2)), seen.getpixel((30, 15))), ((paper,) * 3, Image.new("RGB", (1, 1), ink).getpixel((0, 0))))
+
+    def test_a_window_with_round_corners_keeps_its_own_paper(self):
+        for paper in ((255, 255, 255), (30, 30, 40)):
+            picture = Image.new("RGBA", (60, 40), paper + (255,))
+            picture.paste((0, 0, 0, 0), (0, 0, 5, 5))
+            picture.paste((200, 90, 90, 255), (20, 10, 40, 20))
+            self.assertEqual(adapter.open_picture(self.save(picture)).getpixel((1, 1)), paper)
 
     def test_profiles_and_phone_photos(self):
         profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
