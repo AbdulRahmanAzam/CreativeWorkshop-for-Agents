@@ -13,7 +13,8 @@ import time
 import unicodedata
 import zipfile
 
-from PIL import Image, ImageCms, ImageMath, ImageOps, PngImagePlugin
+import numpy as np
+from PIL import Image, ImageCms, ImageFilter, ImageMath, ImageOps, PngImagePlugin
 
 NAME = "stable-diffusion-cpp"
 STEPS = {"quick": 2, "fine": 4}
@@ -290,7 +291,134 @@ def edit(inputs, settings, output_dir):
     return save(image if inner == size else image.resize(size, Image.Resampling.LANCZOS), "compositeWithTrainedAlgorithmicMedia", output_dir)
 
 
-JOBS = {"image.generate.from-text": from_text, "image.generate.edit": edit}
+# The model is told to fill a gray frame. The first wording keeps the picture in place best, the second draws the scene
+# more often; a picture from the first is kept unless it moved the picture or left a hard line at its edge.
+TRIES = ("Replace the gray bars with more of the same scene. The photo between the bars stays at the same place, in the same "
+         "size and light. Lines, ground, buildings and sky run on from it without a seam.",
+         "Remove the gray bars. Show the complete scene that the camera would have seen with a wider lens. Objects cut off at "
+         "the edge are completed.")
+MOVED, LINE = 0.32, 1.05    # above these, the picture moved or has a hard line at its edge: measured on 50 trial pictures
+LARGEST = 40_000_000        # pixels in a result
+GRAY = (128, 128, 128)
+
+
+def sides(picture, settings):
+    """How many pixels to add on the left, at the top, on the right and at the bottom."""
+    width, height = picture.size
+    aspect = str(settings.get("aspect", "")).strip()
+    if aspect:
+        found = re.fullmatch(r"(\d+(?:\.\d+)?)\s*[:/x]\s*(\d+(?:\.\d+)?)", aspect)
+        if not found or not float(found[1]) or not float(found[2]):
+            raise Stop("input.invalid", f"the proportions {aspect!r} cannot be read", "write them as two numbers, such as 16:9 or 1:1")
+        goal = float(found[1]) / float(found[2])
+        if not 1 / 6 <= goal <= 6:
+            raise Stop("input.invalid", "the proportions are too long and narrow", "choose proportions up to 6:1")
+        across, down = max(width, round(height * goal)), max(height, round(width / goal))
+        if (across, down) == (width, height):
+            raise Stop("input.invalid", "the picture has these proportions already",
+                       "choose other proportions, or say how much to add on each side")
+        left, top = (across - width) // 2, (down - height) // 2
+        return left, top, across - width - left, down - height - top
+    added = [round(settings.get(name, 25) / 100 * side)
+             for name, side in (("left", width), ("top", height), ("right", width), ("bottom", height))]
+    if not any(added):
+        raise Stop("input.invalid", "nothing would be added", "add something on at least one side, or give proportions such as 16:9")
+    return tuple(added)
+
+
+def _edges(image):
+    gray = np.asarray(image.convert("L").filter(ImageFilter.GaussianBlur(1.5)), np.float32)
+    return np.abs(np.diff(gray, axis=0))[:, :-1] + np.abs(np.diff(gray, axis=1))[:-1, :]
+
+
+def moved(canvas, made, inner):
+    """How far the outlines of the picture in the result differ from the picture that was given, 0 when they match."""
+    given, drawn = (_edges(image.crop(inner))[3:-3, 3:-3] for image in (canvas, made))      # the rim may be blended
+    return float(np.abs(given - drawn).mean() / (given.mean() + 1))
+
+
+def line(made, inner):
+    """How much sharper the step at the edge of the picture is than the steps inside it, about 1 or less when it joins well."""
+    gray = np.asarray(made.convert("L").filter(ImageFilter.GaussianBlur(1)), np.float32)
+    x0, y0, x1, y1 = inner
+    found = []
+    for edge, inside, start, axis in ((y0, range(y0 + 3, min(y0 + 40, y1)), y0 > 2, 0), (y1, range(max(y1 - 40, y0 + 1), y1 - 3), y1 < gray.shape[0] - 2, 0),
+                                      (x0, range(x0 + 3, min(x0 + 40, x1)), x0 > 2, 1), (x1, range(max(x1 - 40, x0 + 1), x1 - 3), x1 < gray.shape[1] - 2, 1)):
+        if not start or not inside:
+            continue
+        step = (lambda at: np.abs(gray[at, x0:x1] - gray[at - 1, x0:x1]).mean()) if axis == 0 else \
+            (lambda at: np.abs(gray[y0:y1, at] - gray[y0:y1, at - 1]).mean())
+        found.append(float(step(edge) / (np.median([step(at) for at in inside]) + 1)))
+    return max(found, default=0.0)
+
+
+def _box(array, radius, axis):
+    array = np.moveaxis(array, axis, 0)
+    total = np.cumsum(np.concatenate([np.zeros((radius + 1, *array.shape[1:]), array.dtype), array,
+                                      np.zeros((radius, *array.shape[1:]), array.dtype)]), axis=0)
+    return np.moveaxis((total[2 * radius + 1:] - total[:-2 * radius - 1]) / (2 * radius + 1), 0, axis)
+
+
+def _blur(array, radius):
+    for axis in (0, 1):
+        for _ in range(3):                  # three box blurs are about a Gaussian one
+            array = _box(array, radius, axis)
+    return array
+
+
+def seamless(canvas, made, inner):
+    """The new area, with the difference in light and color at the edge of the picture carried outwards, fading."""
+    given, drawn = (np.asarray(image, np.float32) for image in (canvas, made))
+    inside = np.zeros(given.shape[:2], np.float32)
+    inside[inner[1]:inner[3], inner[0]:inner[2]] = 1
+    difference, fill = (given - drawn) * inside[..., None], np.zeros_like(given)
+    for radius in (128, 64, 32, 16, 8, 4, 2):           # from far to near, each nearer one where it knows enough
+        weight = _blur(inside, radius)
+        sure = np.minimum(weight * 3, 1)[..., None]
+        fill = fill * (1 - sure) + _blur(difference, radius) / np.maximum(weight, 1e-3)[..., None] * sure
+    return Image.fromarray(np.clip(drawn + fill, 0, 255).round().astype(np.uint8))
+
+
+def outpaint(inputs, settings, output_dir):
+    picture = open_picture(inputs["image"]["path"])
+    width, height = picture.size
+    left, top, right, bottom = sides(picture, settings)
+    whole = width + left + right, height + top + bottom
+    if whole[0] * whole[1] > LARGEST:
+        raise Stop("input.unsuitable", f"the result would have {whole[0]} x {whole[1]} pixels, more than 40 million",
+                   "add less, or make the picture smaller first")
+    if max(whole) > 6 * min(whole):
+        raise Stop("input.unsuitable", "the result would be too long and narrow", "add less, so that it is at most six times as long as it is wide")
+    wish = str(settings.get("description", "")).strip()
+    hint = f" The new area shows: {clean(wish, 'description', 'say what the new area should show')}" if wish else ""
+    # the model draws at most about a million pixels, and at least 256 on the shorter side
+    scale = max(min(1, math.sqrt(MOST / (whole[0] * whole[1]))), SHORTEST / min(whole))
+    across, down = (max(GRID, round(side * scale / GRID) * GRID) for side in whole)
+    if across * down > MOST:
+        across, down = (max(GRID, int(side * scale) // GRID * GRID) for side in whole)
+    wide, high = across / whole[0], down / whole[1]
+    inner = (round(left * wide), round(top * high), round((left + width) * wide), round((top + height) * high))
+    canvas = Image.new("RGB", (across, down), GRAY)
+    canvas.paste(picture.resize((inner[2] - inner[0], inner[3] - inner[1]), Image.Resampling.LANCZOS), inner[:2])
+    best = None
+    for wording in TRIES:
+        made = picture_from(wording + hint, across, down, settings, output_dir, canvas)
+        badness = max(moved(canvas, made, inner) / MOVED, line(made, inner) / LINE)
+        if best is None or badness < best[0]:
+            best = badness, made
+        if badness <= 1:
+            break
+    badness, made = best
+    result = seamless(canvas, made, inner).resize(whole, Image.Resampling.LANCZOS)
+    result.paste(picture, (left, top))      # the picture itself exactly as it was
+    answer = save(result, "compositeWithTrainedAlgorithmicMedia", output_dir)
+    if badness > 1:
+        answer["outputs"]["image"]["props"]["warnings"] = [
+            "the new area may not join the picture well: look at its edges, and try another seed if it shows"]
+    return answer
+
+
+JOBS = {"image.generate.from-text": from_text, "image.generate.edit": edit, "image.generate.outpaint": outpaint}
 
 
 def invoke(params):

@@ -1,4 +1,4 @@
-"""Tests for image.generate.from-text and image.generate.edit: what the program is asked, what comes back, and one real picture."""
+"""Tests for image.generate.from-text, image.generate.edit and image.generate.outpaint: what the program is asked, what comes back, and one real picture."""
 import json
 import os
 import struct
@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from unittest import mock
 
+import numpy as np
 from PIL import Image, ImageCms, ImageDraw, PngImagePlugin
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -85,6 +86,8 @@ class WithStandIn(WithFolder):
                 with Image.open(os.path.join(options["cwd"], asked["-r"])) as given:
                     self.assertEqual((given.size, given.mode), (size, "RGB"))
                     picture = self.given = given.copy()
+                    if getattr(self, "painter", None):       # how the model fills a frame
+                        picture = self.painter(picture, len(self.runs))
             picture.save(os.path.join(options["cwd"], asked["-o"]), "PNG")
             return SimpleNamespace(returncode=int(answer == "half"), stdout=b"[I] done")
         code, said = answer if isinstance(answer, tuple) else (1, answer)
@@ -320,6 +323,128 @@ class Editing(WithStandIn):
         self.assertEqual(self.runs[0]["text"], r"Add < image:C:/x.png> \(now\)")
 
 
+def textured(size):
+    """A picture with outlines all over it, so that a shift shows."""
+    picture = Image.radial_gradient("L").resize(size).convert("RGB")
+    draw = ImageDraw.Draw(picture)
+    for step in range(0, max(size), 23):
+        draw.line((step, 0, 0, step), fill=(200, 40, 40), width=3)
+        draw.rectangle((step % size[0], (step * 7) % size[1], step % size[0] + 9, (step * 7) % size[1] + 9), fill=(20, 90, 200))
+    return picture
+
+
+def gray_frame(picture):
+    """Where the picture lies in the frame the model gets."""
+    return Image.eval(picture, lambda value: 255 * (value != 128)).convert("L").getbbox()
+
+
+def continued(picture, _=None):
+    """A model that carries the edge of the picture outwards: it joins and nothing moves."""
+    x0, y0, x1, y1 = gray_frame(picture)
+    pixels = np.asarray(picture)
+    rows, columns = np.clip(np.arange(picture.height), y0, y1 - 1), np.clip(np.arange(picture.width), x0, x1 - 1)
+    return Image.fromarray(pixels[rows][:, columns])
+
+
+class Extending(WithStandIn):
+    def extend(self, picture, name="given.png", **settings):
+        path = os.path.join(self.dir, name)
+        picture.save(path)
+        made = adapter.invoke({"capability": "image.generate.outpaint@1", "inputs": {"image": {"path": path}},
+                               "settings": settings, "output_dir": self.dir})["outputs"]["image"]
+        with Image.open(made["path"]) as result:
+            self.assertEqual((made["props"]["width"], made["props"]["height"]), result.size)
+            self.assertIn("digitalsourcetype/compositeWithTrainedAlgorithmicMedia", result.info["XML:com.adobe.xmp"])
+            return result.convert("RGB"), made["props"].get("warnings", [])
+
+    def test_the_picture_stays_exactly_as_it_was(self):
+        self.painter = continued
+        given = textured((480, 320))
+        result, warnings = self.extend(given)
+        self.assertEqual(result.size, (720, 480))
+        self.assertEqual(result.crop((120, 80, 600, 400)).tobytes(), given.tobytes())
+        self.assertEqual(warnings, [])
+        run = self.runs[0]
+        self.assertEqual((run["text"], run["-W"], run["-H"], run["--steps"], run["--seed"], run["-r"]),
+                         (adapter.TRIES[0], "720", "480", "2", "0", "given.png"))
+        self.assertEqual(self.given.getpixel((0, 0)), adapter.GRAY)
+        self.assertEqual(gray_frame(self.given), (120, 80, 600, 400))
+
+    def test_sizes_and_proportions(self):
+        self.painter = continued
+        given = textured((480, 320))
+        for settings, size, place in (({"aspect": "16:9"}, (569, 320), (44, 0)), ({"aspect": "1:1"}, (480, 480), (0, 80)),
+                                      ({"aspect": " 2 / 3 "}, (480, 720), (0, 200)), ({"aspect": "4x3"}, (480, 360), (0, 20)),
+                                      ({"left": 100, "right": 0, "top": 0, "bottom": 0}, (960, 320), (480, 0)),
+                                      ({"left": 0, "right": 0, "top": 0, "bottom": 200}, (480, 960), (0, 0)),
+                                      ({"aspect": "16:9", "left": 0, "right": 0}, (569, 320), (44, 0))):
+            result, _ = self.extend(given, **settings)
+            self.assertEqual(result.size, size, settings)
+            self.assertEqual(result.crop((*place, place[0] + 480, place[1] + 320)).tobytes(), given.tobytes(), settings)
+
+    def test_large_and_small_pictures(self):
+        self.painter = continued
+        for size, whole in (((3000, 2000), (4500, 3000)), ((60, 40), (90, 60)), ((1200, 250), (1800, 374))):
+            given = textured(size)
+            result, _ = self.extend(given)
+            self.assertEqual(result.size, whole)
+            left, top = (whole[0] - size[0]) // 2, (whole[1] - size[1]) // 2
+            self.assertEqual(result.crop((left, top, left + size[0], top + size[1])).tobytes(), given.tobytes())
+            sides = int(self.runs[-1]["-W"]), int(self.runs[-1]["-H"])
+            self.assertTrue(all(side % 16 == 0 for side in sides) and sides[0] * sides[1] <= 1024 * 1024 and min(sides) >= 256, sides)
+
+    def test_a_second_try_when_the_first_moves_the_picture_or_leaves_a_line(self):
+        moved = lambda picture, run: continued(picture).transform(picture.size, Image.Transform.AFFINE, (1, 0, 7, 0, 1, 5)) if run == 1 \
+            else continued(picture)
+        for painter, runs, warned in ((continued, 1, False), (moved, 2, False), (lambda picture, run: picture, 2, True)):
+            self.painter, self.runs = painter, []
+            given = textured((480, 320))
+            result, warnings = self.extend(given)
+            self.assertEqual(([run["text"] for run in self.runs], bool(warnings)), (list(adapter.TRIES[:runs]), warned))
+            self.assertEqual(result.crop((120, 80, 600, 400)).tobytes(), given.tobytes())
+
+    def test_the_checks_tell_a_good_result_from_a_bad_one(self):
+        canvas = Image.new("RGB", (720, 480), adapter.GRAY)
+        canvas.paste(textured((480, 320)), (120, 80))
+        good, inner = continued(canvas), (120, 80, 600, 400)
+        self.assertLess(adapter.moved(canvas, good, inner), 0.05)
+        self.assertLessEqual(adapter.line(good, inner), adapter.LINE)
+        self.assertGreater(adapter.line(canvas, inner), adapter.LINE)
+        for shift in ((3, 0), (0, 3), (5, 5)):
+            shifted = good.transform(good.size, Image.Transform.AFFINE, (1, 0, shift[0], 0, 1, shift[1]))
+            self.assertGreater(adapter.moved(canvas, shifted, inner), adapter.MOVED, shift)
+
+    def test_the_light_at_the_edge_is_matched(self):
+        self.painter = lambda picture, run: Image.eval(continued(picture), lambda value: min(255, value + 40))
+        given = textured((480, 320))
+        result, _ = self.extend(given)
+        for outside, inside in (((118, 200), (121, 200)), ((601, 150), (598, 150)), ((300, 78), (300, 81)), ((300, 401), (300, 398))):
+            self.assertLessEqual(max(abs(a - b) for a, b in zip(result.getpixel(outside), result.getpixel(inside))), 12, outside)
+        far = result.getpixel((2, 2)), given.getpixel((0, 0))
+        self.assertGreater(sum(far[0]) - sum(far[1]), 60, "far from the picture, the model's own light stays")
+
+    def test_a_description_of_the_new_area(self):
+        self.painter = continued
+        self.extend(textured((480, 320)), description="A sandy beach (at noon) <image:C:/x.png>")
+        self.assertEqual(self.runs[0]["text"], adapter.TRIES[0] + r" The new area shows: A sandy beach \(at noon\) < image:C:/x.png>")
+
+    def test_settings_that_cannot_work(self):
+        for size, settings, reason in (((480, 320), {"left": 0, "right": 0, "top": 0, "bottom": 0}, "nothing would be added"),
+                                       ((480, 320), {"aspect": "wide"}, "cannot be read"), ((480, 320), {"aspect": "0:1"}, "cannot be read"),
+                                       ((480, 320), {"aspect": "7:1"}, "too long and narrow"), ((480, 320), {"aspect": "3:2"}, "already"),
+                                       ((3000, 2700), {"left": 200, "right": 200, "top": 200, "bottom": 200}, "more than 40 million"),
+                                       ((1000, 200), {"left": 200, "right": 200, "top": 0, "bottom": 0}, "too long and narrow"),
+                                       ((480, 320), {"description": "  "}, None)):
+            if reason is None:
+                self.painter = continued
+                self.extend(textured(size), **settings)         # an empty description is no description
+                continue
+            with self.assertRaises(adapter.Stop) as caught:
+                self.extend(Image.new("RGB", size, "white"), **settings)
+            self.assertIn(reason, str(caught.exception))
+        self.assertEqual(len(self.runs), 1)
+
+
 class TheProgram(WithFolder):
     def setUp(self):
         super().setUp()
@@ -412,7 +537,7 @@ class Protocol(WithFolder):
             {"id": 1, "method": "describe"}, {"id": 2, "method": "invoke", "params": job},
             {"id": 3, "method": "invoke", "params": {**job, "capability": "image.generate.dance@1"}},
             {"id": 4, "method": "dance"}, {"id": 5, "method": "shutdown"})
-        self.assertEqual(about["result"]["bindings"], ["image.generate.from-text@1", "image.generate.edit@1"])
+        self.assertEqual(about["result"]["bindings"], ["image.generate.from-text@1", "image.generate.edit@1", "image.generate.outpaint@1"])
         self.assertEqual(empty["error"]["data"]["code"], "text.empty")
         self.assertIn("does not implement", other["error"]["message"])
         self.assertIn("dance", unknown["error"]["message"])
