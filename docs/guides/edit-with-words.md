@@ -31,5 +31,6 @@ Instructions that worked well in a test with eight photos: "Make it winter, with
 - The result is marked as edited by AI in its file. Do not pass off a changed photo as a real one, above all when it shows
   a person.
 - See-through parts become white.
-- What your computer needs, and how long it takes, is in the
-  [other guide](picture-from-description.md#what-it-needs).
+- On a laptop, a photo 640 pixels wide took 10 to 30 seconds with an NVIDIA RTX 3050, and one of 512 pixels almost
+  4 minutes with only the processor.
+- What your computer needs is in the [other guide](picture-from-description.md#what-it-needs).
