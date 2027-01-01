@@ -1,4 +1,5 @@
 """Tests for image.analyze.font-identify: finding the words, putting the answers together, and the real model."""
+import io
 import json
 import os
 import struct
@@ -74,6 +75,20 @@ class Words(unittest.TestCase):
                 self.assertFalse(photo)
                 reference, _ = adapter.words(drawn(text))
                 np.testing.assert_array_equal(np.asarray(pieces[0]), np.asarray(reference[0]))
+
+    def test_tightly_cropped_jpeg(self):
+        for text, paper, ink in (("Sale", "white", "black"), ("SALE", "navy", "white"), ("mill", (240, 225, 190), (120, 30, 30))):
+            for quality in (90, 60):
+                with self.subTest(text=text, paper=paper, quality=quality):
+                    sizes = []
+                    for around in (0, 30):
+                        saved = io.BytesIO()
+                        drawn(text, paper=paper, ink=ink, around=around).save(saved, "JPEG", quality=quality)
+                        pieces, photo = adapter.words(Image.open(saved).convert("RGB"))
+                        self.assertFalse(photo)
+                        sizes.append([piece.size for piece in pieces])
+                    self.assertEqual(len(sizes[0]), len(sizes[1]))
+                    self.assertLess(max(abs(a / b - 1) for a, b in zip(sizes[0][0], sizes[1][0])), 0.06)
 
     def test_the_same_words_on_any_plain_background(self):
         expected, photo = adapter.words(drawn("Summer\nSale"))

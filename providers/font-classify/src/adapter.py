@@ -229,11 +229,15 @@ def words(picture, inside=False):
         picture = picture.resize([max(1, round(length * shrink)) for length in picture.size], Image.Resampling.BOX)
     given = picture
     # Give letters that touch the edge of plain paper room before resizing.
+    # The paper is the most common colour there. JPEG files have noise around the letters.
     pixels = np.asarray(picture)
-    rim = np.concatenate((pixels[0], pixels[-1], pixels[:, 0], pixels[:, -1]))
-    paper = np.median(rim, axis=0)
-    on_paper = np.max(abs(rim - paper), axis=1) < 6
-    if 0.6 < on_paper.mean() < 1:
+    rim = np.concatenate((pixels[0], pixels[-1], pixels[:, 0], pixels[:, -1])).astype(np.float32)
+    shades, often = np.unique(rim // 32, axis=0, return_counts=True)
+    paper = shades[often.argmax()] * 32 + 16
+    for _ in range(3):
+        paper = np.median(rim[np.max(abs(rim - paper), axis=1) < 32], axis=0)
+    on_paper = np.max(abs(rim - paper), axis=1) < 32
+    if 0.4 < on_paper.mean() < 1:
         pad = max(2, round(min(picture.size) * 0.05))
         picture = ImageOps.expand(picture, pad, tuple(int(channel) for channel in paper))
     if max(picture.size) < 500:           # small letters have too few points to be told from specks
