@@ -29,7 +29,7 @@ class Unsuitable(Exception):
 
 
 def _file(name):
-    return os.path.join(os.environ.get("CW_FILES_DIR", ""), "model", name)
+    return os.path.join(os.environ.get("CW_FILES_DIR") or os.path.join(sys.prefix, "files"), "model", name)
 
 
 def _model(name):
