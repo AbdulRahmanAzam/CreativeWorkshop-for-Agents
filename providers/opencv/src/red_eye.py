@@ -15,6 +15,7 @@ LEAST, MOST = 0.06, 0.40        # width of a pupil, in distances between the eye
 FAINT, STRONG = (10.0, 0.10), (20.0, 0.30)     # how much redder than the skin, and how far from the eye it may then be:
                         # the face model is less exact on a tilted head, but a faint spot further off is an eyelid
 ROUND = 0.6             # least part of the circle around it that a pupil fills
+LID = 0.15              # a spot this much redder than the skin around a pupil is still skin, as a part of the redness of the pupil
 FADE = 0.6              # most redness right around it, as a part of its own. An iris and an eyelid are not red
 EASY = 0.6              # when the other eye of the face is red, this one needs only this part of RED, ABOVE and ROUND
 PURE, APART = 0.46, 0.55        # least part of its red that is not in blue and green too, and the same away from the eye.
@@ -135,8 +136,9 @@ def _look(bgr, middle, reach, apart, by_hand, ease=1.0):
 
 
 def _darken(picture, middle, radius, strength):
-    """Take the red out of one pupil, in place. The glint has little red, so it stays."""
-    reach = radius * 1.6 + 3
+    """Take the red out of one pupil, in place. The glint has little red, so it stays. An eyelid over the pupil stays too:
+    what counts is how red a spot is between the skin around the pupil and the pupil itself."""
+    reach = radius * 2 + 3
     x0, x1 = max(0, int(middle[0] - reach)), min(picture.shape[1], int(middle[0] + reach) + 2)
     y0, y1 = max(0, int(middle[1] - reach)), min(picture.shape[0], int(middle[1] + reach) + 2)
     top = float(np.iinfo(picture.dtype).max)
@@ -146,10 +148,14 @@ def _darken(picture, middle, radius, strength):
     edge = np.clip((radius * 1.25 + 0.7 - away) / (radius * 0.3 + 0.8), 0, 1)
     dark = part[..., :2].mean(axis=2)                       # blue and green are what the pupil has without the glow
     glow = part[..., 2] - dark
-    share = np.clip(glow / np.maximum(part[..., 2], 1e-3) / 0.3, 0, 1)
+    pure = glow / np.maximum(part[..., 2], 1e-3)
+    pupil, around = pure[away < radius * 0.8], pure[(away > radius * 1.3 + 1) & (away < radius * 2 + 2)]
+    least = max(0.0, float(np.percentile(around, 75))) if around.size else 0.0
+    most = max(least + 0.1, float(np.percentile(pupil, 75)) if pupil.size else 0.0)
+    share = np.clip(((pure - least) / (most - least) - LID) / 0.2, 0, 1)
     weight = (edge * share * strength)[..., None]
-    pupil = np.repeat(np.minimum(dark * 0.8, 0.14 + 0.12 * dark)[..., None], 3, axis=2)      # a pale glow must not end as grey
-    fresh = np.rint(np.clip(part * (1 - weight) + pupil * weight, 0, 1) * top).astype(picture.dtype)
+    black = np.repeat(np.minimum(dark * 0.8, 0.14 + 0.12 * dark)[..., None], 3, axis=2)      # a pale glow must not end as grey
+    fresh = np.rint(np.clip(part * (1 - weight) + black * weight, 0, 1) * top).astype(picture.dtype)
     picture[y0:y1, x0:x1] = np.where(weight > 0, fresh, picture[y0:y1, x0:x1])
 
 
@@ -177,14 +183,20 @@ def correct(path, settings, out_dir, detector):
                     seen = [first, other] if first[3] >= (BACKED if other else ALONE) else []
                 found += [eye for eye in seen if eye]
         else:
+            seen_at = []
             for eye in given:
-                pupil = None
+                pupil = None                                # must be at the place, or next to it
                 for part in (size,) if size else (0.015, 0.03, 0.045, 0.06, 0.08, 0.12, 0.24):     # widen until the whole of a red pupil is in view
                     reach = max(4.0, part * min(high, wide))
                     seen = _look(bgr, eye, reach, reach * 2.4, True)
-                    if seen and (pupil is None or math.dist(seen[:2], pupil[:2]) < seen[2] and seen[2] > pupil[2]):
+                    if seen and math.dist(seen[:2], eye) <= 2 * seen[2] and (pupil is None or math.dist(seen[:2], pupil[:2]) < seen[2] and seen[2] > pupil[2]):
                         pupil = seen
-                if pupil:
+                seen_at.append((eye, pupil))
+            for eye, pupil in seen_at:
+                # A place beside a pupil that another place is closer to was meant for something else.
+                if pupil and (math.dist(pupil[:2], eye) <= 1.3 * pupil[2] or not any(
+                        other and math.dist(pupil[:2], other[:2]) <= pupil[2] and math.dist(other[:2], place) < math.dist(pupil[:2], eye)
+                        for place, other in seen_at)):
                     found.append(pupil)
                 else:
                     missed.append(eye)

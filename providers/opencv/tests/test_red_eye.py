@@ -179,6 +179,28 @@ class RedEye(unittest.TestCase):
         self.assertEqual(len(answer["props"]["eyes"]), 1)
         self.assertIn("300,200", answer["props"]["warnings"][0])
 
+    def test_an_eyelid_over_the_pupil_keeps_its_colour(self):
+        for skin in ((160, 183, 210), (120, 160, 215), (58, 78, 118)):
+            for pupil in (RED, (112, 104, 245)):
+                wall = np.full((300, 400, 3), skin, np.uint8)
+                cv2.circle(wall, (120, 90), 12, pupil, -1, cv2.LINE_AA)
+                wall[:84] = skin
+                answer, after = self.fix(wall, eyes="120,92")
+                self.assertEqual(len(answer["props"]["eyes"]), 1, (skin, pupil))
+                np.testing.assert_array_equal(after[:84], wall[:84], str((skin, pupil)))
+                self.assertDark(after[95, 120])
+
+    def test_every_place_without_a_red_pupil_is_named(self):
+        wall = np.full((300, 400, 3), (180, 190, 200), np.uint8)
+        cv2.circle(wall, (120, 90), 12, RED, -1, cv2.LINE_AA)
+        for places in ("120,90;172,90", "172,90;120,90", "120,90;140,90", "140,90;120,90"):
+            answer, _ = self.fix(wall, eyes=places)
+            self.assertEqual(len(answer["props"]["eyes"]), 1, places)
+            self.assertIn(places.replace("120,90", "").strip(";"), answer["props"].get("warnings", [""])[0], places)
+        answer, after = self.fix(wall, eyes="172,90")
+        np.testing.assert_array_equal(after, wall)
+        self.assertIn("172,90", answer["props"]["warnings"][0])
+
     def test_red_marks_near_dark_eyes_stay(self):
         def marked(draw):
             picture = face((DARK, DARK))
