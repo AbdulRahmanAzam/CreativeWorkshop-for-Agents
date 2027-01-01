@@ -20,7 +20,15 @@ The first run downloads about 5.2 GB. After that everything stays on your comput
 | `quality` | `quick` | `fine` takes about twice as long and gets more details right. |
 | `seed` | 0 | Another number gives another picture of the same description. |
 
-TIMES
+How long a picture took on a laptop from 2022, in `quick`:
+
+| | 256 × 256 | 512 × 512 | 1024 × 1024 |
+| --- | --- | --- | --- |
+| NVIDIA RTX 3050 with 4 GB | | | 19 s |
+| Intel graphics in the processor | 38 s | | |
+| only the processor, an Intel i5-12450H | about 100 s | 3 to 4 minutes | |
+
+The first picture after starting the computer can take a minute longer, because 5 GB have to be read.
 
 ## Get a good picture
 
