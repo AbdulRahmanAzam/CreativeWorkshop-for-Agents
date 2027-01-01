@@ -119,6 +119,16 @@ class Scene(unittest.TestCase):
             handle.write(b"this is no picture")
         return path
 
+    def test_opaque_alpha_keeps_a_thin_post(self):
+        values = np.full((100, 100), 70, dtype=np.uint8)
+        values[15:85, 50:52] = 240
+        depth = Image.fromarray(values)
+        for mode in ("RGB", "RGBA"):
+            photo = self.save(Image.new(mode, depth.size, "red"), "post.png")
+            props, mesh = self.make(depth, photo)
+            self.assertEqual(props["pieces"], 2)
+            self.assertEqual(len(mesh.vertices), 10000)
+
     def test_every_kind_of_depth_map_gives_the_true_distances(self):
         near, span = nearness(self.away), np.ptp(self.away)
         maps = {"estimated, 8 bit": (grey(near), {}),

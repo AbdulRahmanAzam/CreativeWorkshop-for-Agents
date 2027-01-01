@@ -41,6 +41,8 @@ def _photo(path):
     """(colours in sRGB, transparency or None)"""
     picture = _upright(path, "photo")
     cover = picture.convert("RGBA").getchannel("A") if picture.has_transparency_data else None
+    if cover is not None and cover.getextrema()[0] == 255:
+        cover = None
     if picture.mode == "F" or picture.mode.startswith("I"):         # Pillow would cut these off at 255
         values = np.nan_to_num(np.asarray(picture).astype(np.float64), posinf=0, neginf=0)
         most = values.max()
