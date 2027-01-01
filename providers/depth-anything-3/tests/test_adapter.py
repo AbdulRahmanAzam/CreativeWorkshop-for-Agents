@@ -75,6 +75,25 @@ class Geometry(unittest.TestCase):
         self.assertLess(apart(got[:, :59], facing).max(), 1)
         self.assertLess(apart(got[:, 61:], slanted).max(), 1)
 
+    def test_a_wide_lens_and_the_middle_of_each_point(self):
+        lens = (40.0, 44.0, 20.0, 15.0)
+        for direction in ((0.3, 0, -1), (0, -0.3, -1), (-0.2, 0.2, -1)):
+            far, expected = flat(direction, 40, 30, lens)
+            self.assertLess(apart(adapter.directions(far, lens, 8), expected).max(), 0.3, direction)
+
+    def test_surfaces_that_are_only_a_little_apart(self):
+        front, facing = flat((0, 0, -1), away=2)
+        behind, _ = flat((0, 0, -1), away=2.04)
+        got = adapter.directions(np.where(np.arange(120) < 60, front, behind), LENS, 8)
+        self.assertLess(apart(got, facing)[:, [*range(58), *range(62, 120)]].max(), 1)
+
+    def test_a_slanted_surface_next_to_another_needs_the_second_look(self):
+        left, one = flat((0.8, 0, -1), away=2)
+        right, other = flat((-0.8, 0, -1), away=2)
+        got = adapter.directions(np.maximum(left, right), LENS, 8)
+        here = np.where((left > right)[..., None], one, other)
+        self.assertLess(apart(got, here).mean(), 1.5)
+
     def test_noise_is_evened_out(self):
         far, expected = flat((0.3, -0.4, -0.8))
         noisy = far * (1 + np.random.default_rng(1).normal(0, 0.0005, far.shape).astype(np.float32))
@@ -94,6 +113,28 @@ class Geometry(unittest.TestCase):
             got = adapter.normals(Image.new("RGB", (126, 84)))
         self.assertLess(apart(got, expected).max(), 0.6)
         self.assertEqual([call.args[1] for call in asked.call_args_list], [504, 504])
+
+    def test_both_looks_and_how_closely_each_detail_looks(self):
+        picture = Image.new("RGB", (20, 10), "red")
+        picture.paste("blue", (0, 0, 10, 10))
+        plain = np.tile(np.array([0, 0, -1], np.float32), (5, 6, 1))
+        for detail, side, reach in (("normal", 504, 8), ("fine", 756, 7)):
+            with mock.patch.object(adapter, "distances", return_value=("far", "lens")) as asked, \
+                    mock.patch.object(adapter, "directions", return_value=plain) as found:
+                adapter.normals(picture, detail)
+            self.assertEqual([call.args for call in found.call_args_list], [("far", "lens", reach)] * 2)
+            self.assertEqual([(call.args[0].getpixel((2, 2)), call.args[1]) for call in asked.call_args_list],
+                             [((0, 0, 255), side), ((255, 0, 0), side)])
+
+    def test_the_two_looks_are_averaged_in_place(self):
+        ahead, right = np.tile(np.array([0, 0, -1], np.float32), (12, 20, 1)), np.array([0.6, 0, -0.8], np.float32)
+        mirrored = ahead.copy()
+        mirrored[:, 10:] = (-0.6, 0, -0.8)                                  # the left half of the photo, as its mirror image shows it
+        with mock.patch.object(adapter, "distances", return_value=(None, None)), \
+                mock.patch.object(adapter, "directions", side_effect=[ahead, mirrored]):
+            got = adapter.normals(Image.new("RGB", (20, 12)))
+        np.testing.assert_allclose(got[5, 3], adapter.unit(ahead[0, 0] + right), atol=1e-5)
+        np.testing.assert_allclose(got[5, 16], (0, 0, -1), atol=1e-5)
 
     def test_a_single_wrong_point_goes(self):
         good = np.tile(np.array([0, 0, -1], np.float32), (20, 20, 1))
@@ -116,6 +157,7 @@ class Geometry(unittest.TestCase):
         arrows = np.array([[[0.8, 0, -0.6], [-0.8, 0, -0.6]]], np.float32)
         got = np.asarray(adapter.paint(arrows, (50, 20)), float) / 127.5 - 1
         self.assertLess(abs(np.linalg.norm(got, axis=-1) - 1).max(), 0.02)
+        self.assertGreater(len(np.unique(got[10, :, 0])), 20)               # no steps
 
 
 class WhatTheModelIsGiven(unittest.TestCase):
@@ -135,7 +177,55 @@ class WhatTheModelIsGiven(unittest.TestCase):
         np.testing.assert_allclose(got, [(1 - 0.485) / 0.229, (128 / 255 - 0.456) / 0.224, -0.406 / 0.225], atol=1e-4)
 
 
+    def test_the_right_way_around_and_always_as_many_threads(self):
+        picture = Image.new("RGB", (100, 100), "black")
+        picture.paste("white", (60, 0, 100, 30))
+        got = self.given(picture, 504)[0, 0, 0]
+        self.assertEqual([got[y, x] > 0 for y, x in ((50, 450), (50, 50), (450, 450), (450, 50))], [True, False, False, False])
+        with mock.patch.dict(adapter._LOADED, clear=True), mock.patch.object(adapter.ort, "InferenceSession") as made:
+            adapter._model()
+        self.assertEqual(made.call_args.args[1].intra_op_num_threads, 8)
+
+    def test_small_parts_are_neither_skipped_nor_blurred(self):
+        fine = np.tile(np.array([[0, 255], [255, 0]], np.uint8), (504, 504))
+        got = self.given(Image.fromarray(fine).convert("RGB"), 504)[0, 0, 0, 20:-20, 20:-20] * 0.229 + 0.485
+        self.assertLess(abs(got - 0.5).max(), 0.02)                         # an even grey, not stripes
+        edge = np.zeros((100, 100), np.uint8)
+        edge[:, 50:] = 200
+        got = self.given(Image.fromarray(edge).convert("RGB"), 504)[0, 0, 0, 250] * 0.229 + 0.485
+        self.assertGreater(got.max(), 200 / 255 + 0.02)                     # enlarged with a crisp edge
+
+    def test_the_picture_is_not_too_large_to_open(self):
+        with mock.patch.object(Image, "open", side_effect=Image.DecompressionBombError("large")):
+            with self.assertRaisesRegex(adapter.Unsuitable, "too many pixels"):
+                adapter.open_picture("large.png")
+
+
 class Pictures(WithFolder):
+    def test_sixteen_bits_keep_their_range_however_dark_they_are(self):
+        for value, expected in ((255, 1), (4095, 16), (16383, 64), (32768, 128), (65535, 255)):
+            path = self.save(Image.fromarray(np.full((30, 40), value, np.uint16)))
+            self.assertEqual(adapter.open_picture(path)[0].getpixel((5, 5)), (expected,) * 3, value)
+
+    def test_a_profile_for_greys_is_used_on_greys(self):
+        with mock.patch.object(ImageCms, "ImageCmsProfile"), \
+                mock.patch.object(ImageCms, "profileToProfile", return_value=Image.new("RGB", (9, 9), "blue")) as used:
+            adapter.open_picture(self.save(Image.new("L", (9, 9), 90), icc_profile=b"for greys"))
+        self.assertEqual(used.call_args.args[0].mode, "L")
+
+    def test_the_settings_are_passed_on(self):
+        up = np.tile(np.array([0, -1, 0], np.float32), (4, 4, 1))
+        path = self.save(Image.new("RGB", (20, 20)))
+        for settings, detail, green in (({}, "normal", 255), ({"detail": "fine", "green": "down"}, "fine", 0)):
+            with mock.patch.object(adapter, "normals", return_value=up) as asked:
+                self.assertEqual(self.run_on(path, **settings).getpixel((5, 5))[1], green)
+            self.assertEqual(asked.call_args.args[1], detail)
+
+    def test_half_see_through_stays_half(self):
+        picture = Image.new("RGBA", (20, 20), (200, 10, 10, 100))
+        with mock.patch.object(adapter, "normals", return_value=np.tile(np.array([0, 0, -1], np.float32), (4, 4, 1))):
+            self.assertEqual(self.run_on(self.save(picture)).getpixel((5, 5)), (128, 128, 255, 100))
+
     def test_upright_and_solid(self):
         sideways = Image.new("RGB", (40, 20), "red")
         exif = sideways.getexif()
@@ -150,7 +240,7 @@ class Pictures(WithFolder):
 
     def test_deep_greys_are_neither_white_nor_black(self):
         grey = np.tile(np.arange(0, 240, 2, np.uint16), (30, 1))
-        for name, values in (("deep.png", grey * 257), ("twelve.png", grey * 16), ("part.tif", (grey / 255).astype(np.float32))):
+        for name, values in (("deep.png", grey * 257), ("part.tif", (grey / 255).astype(np.float32))):
             seen = np.asarray(adapter.open_picture(self.save(Image.fromarray(values), name))[0])[..., 0]
             self.assertLess(abs(seen.astype(int) - grey).max(), 3, name)
 
@@ -164,6 +254,15 @@ class Pictures(WithFolder):
         with mock.patch.object(ImageCms, "profileToProfile", return_value=Image.new("RGB", (9, 9), "blue")):
             self.assertEqual(adapter.open_picture(self.save(Image.new("RGB", (9, 9), "red"), icc_profile=profile))[0].getpixel((1, 1)), (0, 0, 255))
         self.assertEqual(adapter.open_picture(self.save(Image.new("RGB", (9, 9), "red"), icc_profile=b"damaged"))[0].getpixel((1, 1)), (255, 0, 0))
+
+    def test_a_see_through_deep_grey_is_only_that_grey(self):
+        for key in (0, 32896, 65535):
+            samples = np.array([[key, 10000, 32897, 65534]], np.uint16)
+            seen = adapter.open_picture(self.save(Image.fromarray(samples), transparency=key))[0]
+            self.assertEqual([seen.getpixel((x, 0))[0] for x in (1, 2, 3)], [39, 128, 255], key)
+        blank = Image.fromarray(np.full((8, 8), 32896, np.uint16))
+        with self.assertRaisesRegex(adapter.Unsuitable, "fully transparent"):
+            adapter.open_picture(self.save(blank, transparency=32896))
 
     def test_what_cannot_be_used(self):
         path = os.path.join(self.dir, "broken.png")

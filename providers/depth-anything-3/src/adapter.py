@@ -25,7 +25,7 @@ def _model():
         options = ort.SessionOptions()
         options.log_severity_level = 3
         options.intra_op_num_threads = 8    # the same everywhere, as the number of threads changes the last digits
-        path = os.path.join(os.environ.get("CW_FILES_DIR", ""), "model", "model.onnx")
+        path = os.path.join(os.environ.get("CW_FILES_DIR") or os.path.join(sys.prefix, "files"), "model", "model.onnx")
         _LOADED["model"] = ort.InferenceSession(path, options, providers=["CPUExecutionProvider"])
     return _LOADED["model"]
 
@@ -35,9 +35,11 @@ def _to_8bit(picture):
     if picture.mode != "F" and not picture.mode.startswith("I"):
         return picture
     values = np.nan_to_num(np.asarray(picture).astype(np.float64), posinf=0, neginf=0)
-    # The file does not say how many bits are used: take the depth that holds all but a few stray pixels.
+    # A file of 16 bits has their whole range, however dark it is. One of 32 bits, or with fractions, does not say
+    # where white is: there it is the value that all but a few stray pixels stay under.
     top = np.percentile(values, 99.9)
-    most = next((depth for depth in (1, 255, 1023, 4095, 16383, 65535) if top <= depth * 1.01), top)
+    likely = {"F": (1, 255, 65535), "I": (255, 65535)}.get(picture.mode, (65535,))
+    most = next((white for white in likely if top <= white * 1.01), top)
     return Image.fromarray(np.rint(np.clip(values / most, 0, 1) * 255).astype(np.uint8))
 
 
@@ -53,7 +55,12 @@ def open_picture(path):
         raise Unsuitable("the picture has too many pixels", "make it smaller first") from None
     except (OSError, SyntaxError, ValueError):
         raise Unsuitable("the file cannot be read as a picture", "check that it opens in a picture viewer") from None
-    cover = picture.convert("RGBA").getchannel("A") if picture.has_transparency_data else None
+    if picture.mode.startswith("I") and "transparency" in picture.info:
+        # Compare before RGBA conversion clips different deep greys to the same value.
+        opaque = np.asarray(picture) != picture.info["transparency"]
+        cover = Image.fromarray(opaque.astype(np.uint8) * 255)
+    else:
+        cover = picture.convert("RGBA").getchannel("A") if picture.has_transparency_data else None
     profile = picture.info.get("icc_profile")
     picture = _to_8bit(picture)
     if profile:

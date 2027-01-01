@@ -1,6 +1,6 @@
 capability: image.analyze.normals
 version: 1.0.0
-summary: Make a normal map from a photo, the picture that tells a game engine or 3D program which way each surface faces, to light the photo again from another side.
+summary: Make a normal map from a photo, the picture that tells a game engine or 3D program which way each surface faces, to relight the photo from another side.
 inputs:
   image: { type: Image, primary: true, description: "a photo of a room, street, object or person" }
 outputs:
