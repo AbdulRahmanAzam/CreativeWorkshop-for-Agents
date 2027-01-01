@@ -21,8 +21,10 @@ The first run downloads a model of about 64 MB. After that everything stays on y
 
 - **Score above 0.8:** nearly always the font.
 - **From 0.3 to 0.8:** the first name is right about three times in four. The right one is often further down the list.
-- **Below 0.3:** a guess. When the font is not one of Google's, these are the nearest free alternatives, for
-  example Anton for Impact.
+- **Below 0.3:** a guess.
+
+The score cannot tell that a font is not one of Google's. You then get the nearest free alternatives, sometimes with a
+high score, for example Anton for Impact.
 
 | Setting | Default | What it changes |
 | --- | --- | --- |
@@ -32,12 +34,14 @@ The first run downloads a model of about 64 MB. After that everything stays on y
 
 - Cut the picture to the lettering, and to one font. Otherwise the largest lettering counts.
 - On a photo, leave out everything but the lettering. The picture is then read as it is, and a warning says so.
-- One clear word is enough. More words make the answer surer.
-- Large, level letters in one colour do best. Outlined letters and ones below 20 pixels are often read wrong.
+- One clear word is enough, but one or two letters are not. More words make the answer surer.
+- Large, level letters in one colour do best. Letters with an outline or a shadow, sideways ones and
+  ones below 20 pixels are often read wrong.
 
 ## What it cannot do
 
 - It knows Latin letters only.
 - It names the family, such as Lato, and not the weight, such as Lato Bold.
 - It does not know fonts that came out after early 2024, or fonts you have to buy.
-- Some families share their Latin letters, so a twin can be named first. Look at the whole list.
+- Some families share their Latin letters, for example Roboto and Heebo. No picture tells them apart, so they are
+  named together, with the others under `same_letters`.

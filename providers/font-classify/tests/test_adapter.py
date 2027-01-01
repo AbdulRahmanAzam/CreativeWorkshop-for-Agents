@@ -53,11 +53,16 @@ class TheList(unittest.TestCase):
             known = json.load(handle)
         self.assertEqual(len(known["classes"]), 3473)
         self.assertEqual(set(known["classes"]), set(range(-2, len(known["families"]))))        # -1 is gone, -2 has no Latin letters
-        names = [name for name, _ in known["families"]]
-        self.assertEqual(len(names), len(set(names)))
+        names = [family[0] for family in known["families"]]
+        twins = {family[0]: family[2] for family in known["families"] if len(family) > 2}
+        every = names + [name for group in twins.values() for name in group]
+        self.assertEqual(len(every), len(set(every)))
+        self.assertIn("Noto Sans Mongolian", twins["Noto Sans"])
+        self.assertIn("Bungee Inline", names)            # looks different, so it stays on its own
+        self.assertLess(set(known["without_page"]), set(names))
         self.assertLessEqual({"Lobster", "Cormorant Garamond", "Press Start 2P", "Open Sans"}, set(names))
         self.assertFalse({"Adobe Blank", "Redacted", "Noto Color Emoji", "Flow Block"} & set(names))
-        self.assertEqual({kind for _, kind in known["families"]}, {"sans serif", "serif", "display", "handwriting", "monospace"})
+        self.assertEqual({family[1] for family in known["families"]}, {"sans serif", "serif", "display", "handwriting", "monospace"})
 
 
 class Words(unittest.TestCase):
@@ -154,6 +159,23 @@ class Words(unittest.TestCase):
         self.assertLess(np.ptp(np.asarray(picture.convert("L"), np.int16)), 20)
         self.assertEqual(len(self.found(picture)), len(self.found(drawn("Summer"))))
 
+    def test_letters_as_light_as_their_background(self):
+        outline = drawn("Summer", paper=(0, 140, 60), ink=(225, 60, 40))
+        for piece, one in zip(self.found(outline), self.found(drawn("Summer"))):
+            self.assertLess(abs((np.asarray(piece.convert("L")) < 128).mean() - (np.asarray(one.convert("L")) < 128).mean()), 0.03)
+
+    def test_a_frame_is_left_out(self):
+        picture = drawn("Summer", around=70)
+        ImageDraw.Draw(picture).rectangle((8, 8, picture.width - 9, picture.height - 9), outline="black", width=5)
+        for piece, one in zip(self.found(picture), self.found(drawn("Summer", around=70))):
+            self.assertLess(max(abs(a / b - 1) for a, b in zip(piece.size, one.size)), 0.1)
+
+    def test_words_far_apart_are_two_lines(self):
+        page = Image.new("RGB", (1100, 200), "white")
+        page.paste(drawn("Left", 60, around=5), (30, 50))
+        page.paste(drawn("Right", 60, around=5), (420, 50))
+        self.assertLess(max(piece.width / piece.height for piece in self.found(page)), 3)
+
     def test_small_print_does_not_speak_for_the_headline(self):
         page = Image.new("RGB", (900, 700), "white")
         page.paste(drawn("Title", 110, around=5), (30, 30))
@@ -198,12 +220,12 @@ class Words(unittest.TestCase):
 
 
 class TheAnswer(WithFolder):
-    FAMILIES = [["One", "serif"], ["Two Words", "display"], ["Zilla Slab Highlight", "serif"]]
+    FAMILIES = [["One", "serif"], ["Two Words", "display", ["Three"]], ["Zilla Slab Highlight", "serif"]]
 
     def answer(self, scores, photo=False, **settings):
         model = mock.Mock()
         model.run.side_effect = [[np.array([row], np.float32)] for row in scores]
-        loaded = {"model": model, "families": self.FAMILIES, "classes": np.array([0, 0, 1, -1, -2, 2])}
+        loaded = {"model": model, "families": self.FAMILIES, "without_page": ["One"], "classes": np.array([0, 0, 1, -1, -2, 2])}
         with mock.patch.dict(adapter._LOADED, loaded, clear=True), \
                 mock.patch.object(adapter, "words", return_value=([Image.new("RGB", (40, 20), "black")] * len(scores), photo)):
             return self.run_on(LETTERING, **settings), model
@@ -221,7 +243,9 @@ class TheAnswer(WithFolder):
         (fonts, props), _ = self.answer([[2, 2, 2.5, -9, -9, -9]])
         self.assertEqual([font["font"] for font in fonts[:2]], ["One", "Two Words"])
         self.assertAlmostEqual(fonts[0]["score"], 2 * np.exp(2) / (2 * np.exp(2) + np.exp(2.5)), delta=0.01)
-        self.assertEqual(fonts[1], {"font": "Two Words", "kind": "display", "score": fonts[1]["score"], "link": "https://fonts.google.com/specimen/Two+Words"})
+        self.assertEqual(fonts[1], {"font": "Two Words", "kind": "display", "score": fonts[1]["score"], "link": "https://fonts.google.com/specimen/Two+Words", "same_letters": ["Three"]})
+        self.assertNotIn("same_letters", fonts[0])
+        self.assertNotIn("link", fonts[0])              # it has no page
         self.assertEqual(props, {"font": "One", "score": fonts[0]["score"]})
 
     def test_all_words_have_a_say(self):
@@ -233,6 +257,8 @@ class TheAnswer(WithFolder):
         (fonts, props), _ = self.answer([[0, 0, 0.5, 9, -9, -9]])              # a font that is gone from the list
         self.assertLess(fonts[0]["score"], 0.1)
         self.assertIn("No font fits clearly", props["warnings"][0])
+        self.assertIn("warnings", self.answer([[0, 0, 0.5, 3.4, -9, -9]])[0][1])            # 0.05 to 0.1
+        self.assertNotIn("warnings", self.answer([[0, 0, 0.5, 2.3, -9, -9]])[0][1])         # a little above it
 
     def test_a_busy_background_is_said(self):
         self.assertIn("busy", self.answer([[9, 0, 0, 0, 0, 0]], True)[0][1]["warnings"][0])

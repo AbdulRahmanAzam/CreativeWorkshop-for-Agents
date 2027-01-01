@@ -20,6 +20,7 @@ MANY = 600              # letters that are looked at; halftones and noise have f
 PIECES = 6              # more words than this change little
 LONG = 6                # a piece is at most this many times as long as it is high
 BUSY = 0.12             # above this much unrest between the letters, the picture is a photo and not a plain background
+PATTERNS = {"Zilla Slab Highlight", "Raleway Dots", "Tilt Prism", "Rubik Puddles", "Rubik Maze"}      # what photos without lettering look like
 _LOADED = {}
 
 
@@ -38,7 +39,7 @@ def _model():
         _LOADED["model"] = ort.InferenceSession(os.path.join(folder, "fonts.onnx"), options, providers=["CPUExecutionProvider"])
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts.json"), encoding="utf-8") as handle:
             known = json.load(handle)
-        _LOADED["families"], _LOADED["classes"] = known["families"], np.array(known["classes"])
+        _LOADED["families"], _LOADED["classes"], _LOADED["without_page"] = known["families"], np.array(known["classes"]), known["without_page"]
     return _LOADED
 
 
@@ -154,9 +155,10 @@ def _letters(shades, light):
     paper = np.median(shades.reshape(-1, 3), axis=0)
     ways = [side for behind in (np.float32(np.median(light)), ground) for side in (behind - light, light - behind)]     # dark letters, light ones
     ways.append(np.sqrt(((shades - paper) ** 2).sum(axis=2)))                   # and ones that only differ in colour
-    for away in ways:
-        away = np.clip(away, 0, 255)
-        if _strongest(away) < 20:
+    ways = [np.clip(away, 0, 255) for away in ways]
+    strengths = [_strongest(away) for away in ways]
+    for away, strength in zip(ways, strengths):
+        if strength < 20:
             continue
         level = max(12, cv2.threshold(away[away > 6].astype(np.uint8), 0, 255, cv2.THRESH_OTSU)[0])
         count, parts, sizes, _ = cv2.connectedComponentsWithStats((away > level).astype(np.uint8), connectivity=8)
@@ -167,11 +169,16 @@ def _letters(shades, light):
         chosen = chosen[np.argsort(-ink[chosen], kind="stable")][:MANY]
         if not len(chosen):
             continue
+        corners = np.column_stack([sizes[chosen, :2], sizes[chosen, :2] + sizes[chosen, 2:4]])
+        across = [(corners[:, :2] > box[:2]).all(axis=1) & (corners[:, 2:] < box[2:]).all(axis=1) for box in corners]
+        frames = np.array([inside.sum() > max(1, 0.6 * (len(chosen) - 1)) for inside in across])      # a line around the words
+        chosen = chosen[~frames]
         order = chosen[np.argsort(high[chosen], kind="stable")]
         total = np.cumsum(ink[order])
         usual = high[order[int(np.searchsorted(total, total[-1] / 2))]]
         lines = _lines(sizes[chosen, :4], usual)
         score = sum(line[4] * (1 if line[4] > 2 else 0.3) for line in lines if line[3] - line[1] > 0.4 * usual) / (1 + 0.02 * (count - 1))
+        score *= min(1, 3 * strength / max(strengths))     # where letters are as light as the paper, only their rims differ in light
         if score > 1.05 * most:
             keep = np.zeros(count, bool)
             keep[chosen] = True
@@ -321,10 +328,11 @@ def invoke(params):
     pieces, photo = words(open_picture(params["inputs"]["image"]["path"]))
     fits, nothing = ask(pieces)
     families = _model()["families"]
-    if nothing > fits.max() or photo and families[int(fits.argmax())][0] == "Zilla Slab Highlight":       # letters in dark bars
+    if nothing > fits.max() or photo and families[int(fits.argmax())][0] in PATTERNS:
         raise Unsuitable("no lettering could be read in the picture", "cut the picture to a few large words in one font")
     fonts = [{"font": families[n][0], "kind": families[n][1], "score": round(float(fits[n]), 2),
-              "link": "https://fonts.google.com/specimen/" + quote_plus(families[n][0])}
+              **({} if families[n][0] in _model()["without_page"] else {"link": "https://fonts.google.com/specimen/" + quote_plus(families[n][0])}),
+              **({"same_letters": families[n][2]} if len(families[n]) > 2 else {})}        # no picture tells these apart
              for n in np.argsort(-fits, kind="stable")[:settings.get("most", 5)]]
     path = os.path.join(params["output_dir"], "fonts.json")
     with open(path, "w", encoding="utf-8", newline="\n") as handle:
