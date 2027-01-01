@@ -52,9 +52,11 @@ def _to_8bit(picture):
     if picture.mode != "F" and not picture.mode.startswith("I"):
         return picture
     values = np.nan_to_num(np.asarray(picture).astype(np.float64), posinf=0, neginf=0)
-    # The file does not say how many bits are used: take the depth that holds all but a few stray pixels.
+    # A file of 16 bits has their whole range, however dark it is. One of 32 bits, or with fractions, does not say
+    # where white is: there it is the value that all but a few stray pixels stay under.
     top = np.percentile(values, 99.9)
-    most = next((depth for depth in (1, 255, 1023, 4095, 16383, 65535) if top <= depth * 1.01), top)
+    likely = {"F": (1, 255, 65535), "I": (255, 65535)}.get(picture.mode, (65535,))
+    most = next((white for white in likely if top <= white * 1.01), top)
     return Image.fromarray(np.rint(np.clip(values / most, 0, 1) * 255).astype(np.uint8))
 
 
@@ -94,8 +96,8 @@ def size_for(width, height, cells):
     """Whole cells across and down that keep the shape, about as many as asked for."""
     scale = math.sqrt(cells / (width * height))
     across, down = max(1, round(width * scale)), max(1, round(height * scale))
-    if across * down > cells * 1.1:         # a very long picture: one cell high
-        across, down = min(across, cells), min(down, cells)
+    if across * down > cells * 1.1:         # a very long picture, a few cells high: a little shorter
+        across, down = (cells // down, down) if across > down else (across, cells // across)
     return across, down
 
 

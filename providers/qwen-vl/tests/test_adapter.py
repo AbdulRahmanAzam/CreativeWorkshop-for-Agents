@@ -43,9 +43,14 @@ class Parts(unittest.TestCase):
     def test_the_picture_keeps_its_shape_and_size(self):
         self.assertEqual(adapter.size_for(1000, 1000, 400), (20, 20))
         self.assertEqual(adapter.size_for(4000, 1000, 400), (40, 10))
-        for width, height in ((1, 1), (1, 5000), (5000, 1), (30000, 20), (640, 480), (3, 4000)):
-            across, down = adapter.size_for(width, height, 400)
-            self.assertTrue(across >= 1 and down >= 1 and across * down <= 440, (width, height, across, down))
+        self.assertEqual(adapter.size_for(15600, 100, 400), (200, 2))
+        self.assertEqual(adapter.size_for(100, 15600, 400), (2, 200))
+        for cells in adapter.CELLS.values():
+            for long in range(1, 400):
+                for size in ((100 * long, 100), (100, 100 * long)):
+                    across, down = adapter.size_for(*size, cells)
+                    self.assertTrue(across >= 1 and down >= 1 and cells * 0.6 <= across * down <= cells * 1.1, (size, across, down))
+            self.assertEqual([adapter.size_for(*size, cells) for size in ((90000, 1), (1, 90000))], [(cells, 1), (1, cells)])
 
     def test_places_of_words_and_cells(self):
         got = adapter.places(2, 2, 3, 2)
@@ -197,9 +202,20 @@ class Pictures(WithFolder):
 
     def test_deep_greys_are_neither_white_nor_black(self):
         grey = np.tile(np.arange(0, 240, 2, np.uint16), (30, 1))
-        for name, values in (("deep.png", grey * 257), ("twelve.png", grey * 16), ("part.tif", (grey / 255).astype(np.float32))):
+        for name, values in (("deep.png", grey * 257), ("part.tif", (grey / 255).astype(np.float32))):
             seen = np.asarray(adapter.open_picture(self.save(Image.fromarray(values), name)))[..., 0]
             self.assertLess(abs(seen.astype(int) - grey).max(), 3, name)
+
+    def test_sixteen_bits_keep_their_range_however_dark_they_are(self):
+        for value, expected in ((255, 1), (4095, 16), (16383, 64), (32768, 128), (65535, 255)):
+            path = self.save(Image.fromarray(np.full((30, 40), value, np.uint16)))
+            self.assertEqual(adapter.open_picture(path).getpixel((5, 5)), (expected,) * 3, value)
+
+    def test_thirty_two_bits_with_few_used(self):
+        for most in (255, 65535):
+            path = self.save(Image.fromarray(np.tile(np.linspace(0, most, 40, dtype=np.int32), (30, 1))), "wide.tif")
+            seen = adapter.open_picture(path)
+            self.assertEqual([seen.getpixel((0, 5))[0], seen.getpixel((39, 5))[0]], [0, 255], most)
 
     def test_what_cannot_be_used(self):
         path = os.path.join(self.dir, "broken.png")
