@@ -144,6 +144,7 @@ class StandIn(WithFolder):
         for answers, reason, fix in (
                 (["[E] device lost", "[I] loading\n[E] failed to allocate\n" + bar], "device lost; then, on the processor: [E] failed to allocate", "free memory"),
                 (["flat", (0, "")], "the program stopped with code 0", "smaller"),        # the first picture is not taken for a second one
+                (["x", "[E] failed to allocate 2 GB\n[E] generate failed: sampling"], "generate failed: sampling", "free memory"),
                 (["flat", "flat"], "made: the picture came out in a single color", "seed"),
                 ([(-9, bar), (-9, bar)], "made: the program stopped with code -9", "free memory"),
                 ([(0xC0000135, ""), (0xC0000135, "")], "a library of Windows", "Visual C++"),
@@ -206,10 +207,22 @@ class TheProgram(WithFolder):
         self.assertEqual(sorted(os.listdir(self.bin)), ["sd", "sd-cli.zip"])
 
     def test_several_at_once_do_not_collide(self):
-        with ThreadPoolExecutor(8) as pool:
-            paths = set(pool.map(lambda _: adapter.unpacked(self.archive, self.folder), range(8)))
-        self.assertEqual(len(paths), 1)
-        self.assertEqual(sorted(os.listdir(self.bin)), ["sd", "sd-cli.zip"])
+        for damage in (None, EXE, "library.dll", EXE, "library.dll"):
+            if damage:
+                os.remove(os.path.join(self.folder, damage))
+            with ThreadPoolExecutor(8) as pool:
+                paths = set(pool.map(lambda _: adapter.unpacked(self.archive, self.folder), range(8)))
+            self.assertEqual(len(paths), 1)
+            self.assertEqual(sorted(os.listdir(self.folder)), ["library.dll", "sd-cli", "sd-cli.exe"])
+            self.assertEqual(sorted(os.listdir(self.bin)), ["sd", "sd-cli.zip"])
+
+    def test_a_folder_that_cannot_be_repaired_is_named(self):
+        adapter.unpacked(self.archive, self.folder)
+        os.remove(os.path.join(self.folder, "library.dll"))
+        with mock.patch.object(adapter.os, "replace", side_effect=PermissionError), mock.patch.object(adapter.time, "sleep"), \
+                self.assertRaises(adapter.Stop) as caught:
+            adapter.unpacked(self.archive, self.folder)
+        self.assertIn(self.folder, caught.exception.fix)
 
     def order(self, system, platform, driver=True):
         with mock.patch.object(adapter.sys, "platform", platform), mock.patch.object(adapter, "unpacked", lambda _, folder: os.path.basename(folder)), \
