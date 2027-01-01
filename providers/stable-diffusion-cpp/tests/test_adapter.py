@@ -148,6 +148,7 @@ class StandIn(WithFolder):
                 ([(-9, bar), (-9, bar)], "made: the program stopped with code -9", "free memory"),
                 ([(0xC0000135, ""), (0xC0000135, "")], "a library of Windows", "Visual C++"),
                 (["sd-cli: /lib/libc.so.6: version `GLIBC_2.38' not found"] * 2, "this Linux is too old", "Ubuntu 24.04"),
+                (["dyld[41]: Symbol not found: _x (built for macOS 26.0 which is newer than running OS)"] * 2, "this macOS is too old", "macOS 26"),
                 (["sd-cli: libgomp.so.1: cannot open shared object file"] * 2, "libgomp.so.1", "libgomp1"),
                 ([OSError("blocked"), OSError("blocked")], "cannot be started: blocked", "virus")):
             self.answers = answers

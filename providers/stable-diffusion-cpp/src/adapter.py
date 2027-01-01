@@ -146,6 +146,8 @@ def _trouble(code, said):
     old = re.search(r"GLIBC(?:XX)?_[\d.]+. not found|lib[\w+.-]+: cannot open shared object", said)
     if old:
         return f"this Linux is too old for the program or lacks a library of it ({old[0]})", "use Ubuntu 24.04 or a system of its age or newer, with libgomp1"
+    if re.search(r"dyld|built for macOS", said):
+        return "this macOS is too old for the program", "update to macOS 26 or newer"
     lines = [line.strip() for line in re.split(r"[\r\n]+", said) if re.search(r"error|fail|\[E\]", line, re.I)]
     reason = lines[-1][:300] if lines else f"the program stopped with code {code}"
     if code in (-9, 137) or re.search(r"memory|alloc", reason, re.I):
