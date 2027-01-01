@@ -10,8 +10,9 @@ import unittest
 import zlib
 from unittest import mock
 
+import cv2
 import numpy as np
-from PIL import Image, ImageCms, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageCms, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SOURCE = os.path.join(os.path.dirname(HERE), "src")
@@ -170,17 +171,50 @@ class Words(unittest.TestCase):
         for piece, one in zip(self.found(picture), self.found(drawn("Summer", around=70))):
             self.assertLess(max(abs(a / b - 1) for a, b in zip(piece.size, one.size)), 0.1)
 
-    def test_words_far_apart_are_two_lines(self):
-        page = Image.new("RGB", (1100, 200), "white")
-        page.paste(drawn("Left", 60, around=5), (30, 50))
-        page.paste(drawn("Right", 60, around=5), (420, 50))
-        self.assertLess(max(piece.width / piece.height for piece in self.found(page)), 3)
+    def test_letters_far_apart_are_two_lines(self):
+        for gap, lines in ((14, 1), (16, 2)):
+            self.assertEqual(len(adapter._lines([(0, 0, 10, 10), (10 + gap, 0, 10, 10)], 10)), lines)
+        self.assertEqual(len(adapter._lines([(0, 0, 10, 10), (12, 9, 10, 10)], 10)), 2)        # and one below the other
+
+    def test_a_button_on_a_wide_page(self):
+        page = Image.new("RGB", (900, 800), "white")
+        page.paste(drawn("Order", 60, "navy", "white", around=40), (320, 320))
+        alone = self.found(drawn("Order", 60))
+        for piece, one in zip(self.found(page), alone):
+            self.assertLess(abs((np.asarray(piece.convert("L")) < 128).mean() - (np.asarray(one.convert("L")) < 128).mean()), 0.05)
+
+    def test_small_letters_are_enlarged(self):
+        self.assertGreater(self.found(drawn("Order", 16, around=6))[0].height, 40)
+
+    def test_soft_edges_are_no_busy_background(self):
+        self.found(drawn("Summer", 90, around=50).filter(ImageFilter.GaussianBlur(5)))
+
+    def test_a_texture_behind_the_letters_is_a_photo(self):
+        rough = np.random.default_rng(1).normal(0, 1, (220, 560)).astype(np.float32)
+        rough = np.clip(190 + cv2.GaussianBlur(rough, (0, 0), 6) * 600, 60, 255).astype(np.uint8)
+        picture = Image.fromarray(rough).convert("RGB")
+        ImageDraw.Draw(picture).text((60, 60), "Summer", font=ImageFont.load_default(90), fill="black")
+        self.assertTrue(adapter.words(picture)[1])
+
+    def test_specks_do_not_push_the_letters_out(self):
+        page = np.full((900, 900), 255, np.uint8)
+        for down in range(40):
+            for right in range(40):
+                page[300 + 14 * down:307 + 14 * down, 20 + 20 * right:23 + 20 * right] = 0
+        page = Image.fromarray(page).convert("RGB")
+        page.paste(drawn("Title", 120, around=5), (30, 30))
+        self.assertGreater(self.found(page)[0].height, 80)
+
+    def test_joined_letters_stay_whole(self):
+        picture = drawn("Summer", 90)
+        ImageDraw.Draw(picture).rectangle((40, 84, picture.width - 40, 92), fill="black")
+        self.assertEqual(len(self.found(picture)), 1)
 
     def test_small_print_does_not_speak_for_the_headline(self):
         page = Image.new("RGB", (900, 700), "white")
         page.paste(drawn("Title", 110, around=5), (30, 30))
         for n in range(6):
-            page.paste(drawn("small print", 24, around=2), (30, 260 + 60 * n))
+            page.paste(drawn("small print", 46, around=2), (30, 200 + 75 * n))
         self.assertGreater(min(piece.height for piece in self.found(page)), 70)
 
     def test_lettering_on_a_button(self):
@@ -252,6 +286,8 @@ class TheAnswer(WithFolder):
         sure, other = [6, -9, 0, -9, -9, -9], [-9, -9, 3, -9, -9, -9]
         self.assertEqual(self.answer([sure])[0][1]["font"], "One")
         self.assertEqual(self.answer([sure, other, other])[0][1]["font"], "Two Words")
+        unsure = [1, -9, 0.5, -9, -9, -9]
+        self.assertAlmostEqual(self.answer([unsure])[0][1]["score"], self.answer([unsure] * 3)[0][1]["score"], delta=0.01)
 
     def test_nearly_no_fit_is_said(self):
         (fonts, props), _ = self.answer([[0, 0, 0.5, 9, -9, -9]])              # a font that is gone from the list
@@ -321,6 +357,12 @@ class Pictures(WithFolder):
         self.assertEqual(adapter.open_picture(path).getpixel((4, 4)), (255, 0, 0))
         path = self.save(moving[0], "none.png", save_all=True, append_images=moving[1:])
         self.assertEqual(adapter.open_picture(path).getpixel((4, 4)), (255, 0, 0))
+
+    def test_letters_in_two_colours_are_no_card(self):
+        picture = Image.new("RGBA", (120, 60), (0, 0, 0, 0))
+        ImageDraw.Draw(picture).ellipse((10, 10, 58, 50), fill=(200, 30, 30, 255))
+        ImageDraw.Draw(picture).ellipse((62, 10, 110, 50), fill=(30, 30, 200, 255))
+        self.assertEqual(adapter.open_picture(self.save(picture)).getpixel((1, 1)), (255, 255, 255))
 
     def test_deep_png_transparency_uses_the_original_sample(self):
         for key in (0, 32896, 65535):
@@ -402,6 +444,7 @@ class Protocol(WithFolder):
         run = subprocess.run([sys.executable, os.path.join(SOURCE, "adapter.py")], capture_output=True, text=True, encoding="utf-8",
                              input="".join(json.dumps(line) + "\n" for line in lines), timeout=300)
         replies = [json.loads(line) for line in run.stdout.splitlines()]
+        self.assertEqual(len(replies), 5, run.stderr)
         self.assertEqual(replies[0]["result"]["bindings"], ["image.analyze.font-identify@1"])
         self.assertEqual(replies[1]["error"]["data"]["code"], "input.unsuitable")
         self.assertEqual(replies[2]["error"]["data"]["code"], "provider.failed")
