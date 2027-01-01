@@ -1,0 +1,222 @@
+"""Tests for image.analyze.normals: the geometry with known surfaces, and the real model with drawn pictures."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+import numpy as np
+from PIL import Image, ImageCms
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SOURCE = os.path.join(os.path.dirname(HERE), "src")
+sys.path.insert(0, SOURCE)
+import adapter  # noqa: E402
+
+LENS = (300.0, 320.0, 60.0, 45.0)
+
+
+def flat(direction, width=120, height=90, lens=LENS, away=3.0):
+    """How far every point of an endless flat surface is that faces in this direction."""
+    direction = np.array(direction, float) / np.linalg.norm(direction)
+    across, down = (np.arange(width) + 0.5 - lens[2]) / lens[0], (np.arange(height)[:, None] + 0.5 - lens[3]) / lens[1]
+    return (-away / (direction[0] * across + direction[1] * down + direction[2])).astype(np.float32), direction
+
+
+def apart(one, other):
+    """The angle between directions, in degrees."""
+    return np.degrees(np.arccos(np.clip((one * other).sum(-1), -1, 1)))
+
+
+def ball(size=400):
+    """A drawn ball in front of a wall, lit from the upper left, and the direction of every point on it, y up, z to you."""
+    y, x = np.mgrid[-1.3:1.3:size * 1j, -1.3:1.3:size * 1j]
+    on = x * x + y * y < 1
+    arrows = np.stack([x, -y, np.sqrt(np.clip(1 - x * x - y * y, 0, 1))], axis=-1)
+    light = np.clip(arrows @ np.array([-0.5, 0.6, 0.62]), 0, 1)
+    shade = np.where(on, 40 + 200 * light, np.linspace(90, 160, size)[:, None])
+    return Image.fromarray(np.stack([shade, shade * 0.95, shade * 0.9], axis=-1).astype(np.uint8)), arrows, x * x + y * y < 0.8
+
+
+class WithFolder(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.dir = folder.name
+
+    def save(self, image, name="picture.png", **options):
+        path = os.path.join(self.dir, name)
+        image.save(path, **options)
+        return path
+
+    def run_on(self, path, **settings):
+        result = adapter.invoke({"capability": "image.analyze.normals@1", "inputs": {"image": {"path": path}},
+                                 "settings": settings, "output_dir": self.dir})["outputs"]["normal"]
+        with Image.open(result["path"]) as picture:
+            picture.load()
+        self.assertEqual((result["props"]["width"], result["props"]["height"]), picture.size)
+        return picture
+
+
+class Geometry(unittest.TestCase):
+    def test_flat_surfaces_in_every_direction(self):
+        for direction in ((0, 0, -1), (0.5, 0, -1), (-0.5, 0, -1), (0, -1, -0.5), (0, 1, -0.6), (0.3, -0.4, -0.8)):
+            for reach in (7, 8):
+                far, expected = flat(direction)
+                self.assertLess(apart(adapter.directions(far, LENS, reach), expected).max(), 0.5, (direction, reach))
+
+    def test_an_edge_between_two_surfaces_stays_sharp(self):
+        front, facing = flat((0, 0, -1), away=2)
+        behind, slanted = flat((-0.5, 0, -1), away=4)
+        far = np.where(np.arange(120) < 60, front, behind)
+        got = adapter.directions(far, LENS, 8)
+        self.assertLess(apart(got[:, :59], facing).max(), 1)
+        self.assertLess(apart(got[:, 61:], slanted).max(), 1)
+
+    def test_noise_is_evened_out(self):
+        far, expected = flat((0.3, -0.4, -0.8))
+        noisy = far * (1 + np.random.default_rng(1).normal(0, 0.0005, far.shape).astype(np.float32))
+        self.assertLess(np.median(apart(adapter.directions(noisy, LENS, 8), expected)), 3)
+
+    def test_where_nothing_fits_there_is_still_a_direction(self):
+        rough = np.random.default_rng(2).uniform(0.1, 50, (30, 40)).astype(np.float32)
+        with np.errstate(divide="raise", invalid="raise"):
+            for far in (rough, rough[:14, :14], np.zeros((14, 14), np.float32)):
+                got = adapter.directions(far, LENS, 8)
+                self.assertLess(abs(np.linalg.norm(got, axis=-1) - 1).max(), 1e-3)
+
+    def test_the_mirrored_look_is_turned_back(self):
+        far, expected = flat((0.5, -0.2, -0.8), 126, 84, (300.0, 320.0, 63.0, 42.0))
+        looks = [(far, (300.0, 320.0, 63.0, 42.0)), (far[:, ::-1], (300.0, 320.0, 63.0, 42.0))]
+        with mock.patch.object(adapter, "distances", side_effect=looks) as asked:
+            got = adapter.normals(Image.new("RGB", (126, 84)))
+        self.assertLess(apart(got, expected).max(), 0.6)
+        self.assertEqual([call.args[1] for call in asked.call_args_list], [504, 504])
+
+    def test_a_single_wrong_point_goes(self):
+        good = np.tile(np.array([0, 0, -1], np.float32), (20, 20, 1))
+        bad = good.copy()
+        bad[10, 10] = (1, 0, 0)
+        with mock.patch.object(adapter, "distances", return_value=(None, None)), \
+                mock.patch.object(adapter, "directions", side_effect=[bad, good]):
+            self.assertLess(apart(adapter.normals(Image.new("RGB", (20, 20))), good).max(), 0.01)
+
+    def test_colours(self):
+        for direction, up, down in (((0, 0, -1), (128, 128, 255), (128, 128, 255)), ((1, 0, 0), (255, 128, 128), (255, 128, 128)),
+                                    ((0, -1, 0), (128, 255, 128), (128, 0, 128)), ((-1, 0, 0), (0, 128, 128), (0, 128, 128))):
+            arrows = np.tile(np.array(direction, np.float32), (4, 6, 1))
+            for green, expected in (("up", up), ("down", down)):
+                got = adapter.paint(arrows, (60, 40), green)
+                self.assertEqual(got.size, (60, 40))
+                self.assertLessEqual(np.abs(np.array(got.getpixel((30, 20))) - expected).max(), 1, (direction, green))
+
+    def test_colours_between_points_keep_their_length(self):
+        arrows = np.array([[[0.8, 0, -0.6], [-0.8, 0, -0.6]]], np.float32)
+        got = np.asarray(adapter.paint(arrows, (50, 20)), float) / 127.5 - 1
+        self.assertLess(abs(np.linalg.norm(got, axis=-1) - 1).max(), 0.02)
+
+
+class WhatTheModelIsGiven(unittest.TestCase):
+    def given(self, picture, side):
+        model = mock.Mock()
+        model.run.return_value = [np.ones((1, 1, 2, 3), np.float32), np.array([[[[5, 0, 7], [0, 6, 8], [0, 0, 1]]]], np.float32)]
+        with mock.patch.object(adapter, "_model", return_value=model):
+            far, lens = adapter.distances(picture, side)
+        self.assertEqual((far.shape, tuple(lens)), ((2, 3), (5, 6, 7, 8)))
+        return model.run.call_args.args[1]["pixel_values"]
+
+    def test_size_and_colours(self):
+        self.assertEqual(self.given(Image.new("RGB", (4000, 3000)), 504).shape, (1, 1, 3, 378, 504))
+        self.assertEqual(self.given(Image.new("RGB", (300, 400)), 756).shape, (1, 1, 3, 756, 560))
+        self.assertEqual(self.given(Image.new("RGB", (5000, 2)), 504).shape, (1, 1, 3, 28, 504))
+        got = self.given(Image.new("RGB", (50, 50), (255, 128, 0)), 504)[0, 0, :, 100, 100]
+        np.testing.assert_allclose(got, [(1 - 0.485) / 0.229, (128 / 255 - 0.456) / 0.224, -0.406 / 0.225], atol=1e-4)
+
+
+class Pictures(WithFolder):
+    def test_upright_and_solid(self):
+        sideways = Image.new("RGB", (40, 20), "red")
+        exif = sideways.getexif()
+        exif[274] = 6
+        picture, cover = adapter.open_picture(self.save(sideways, "turned.jpg", exif=exif))
+        self.assertEqual((picture.size, cover), ((20, 40), None))
+        half = Image.new("RGBA", (40, 20), (0, 0, 0, 0))
+        half.paste((255, 255, 255, 255), (0, 0, 20, 20))
+        picture, cover = adapter.open_picture(self.save(half))
+        self.assertEqual([picture.getpixel((5, 5)), picture.getpixel((30, 5))], [(255, 255, 255), (128, 128, 128)])
+        self.assertEqual([cover.getpixel((5, 5)), cover.getpixel((30, 5))], [255, 0])
+
+    def test_deep_greys_are_neither_white_nor_black(self):
+        grey = np.tile(np.arange(0, 240, 2, np.uint16), (30, 1))
+        for name, values in (("deep.png", grey * 257), ("twelve.png", grey * 16), ("part.tif", (grey / 255).astype(np.float32))):
+            seen = np.asarray(adapter.open_picture(self.save(Image.fromarray(values), name))[0])[..., 0]
+            self.assertLess(abs(seen.astype(int) - grey).max(), 3, name)
+
+    def test_the_first_picture_of_an_animation(self):
+        frames = [Image.new("RGB", (20, 20), colour) for colour in ("red", "blue", "green")]
+        path = self.save(frames[0], "moving.gif", save_all=True, append_images=frames[1:])
+        self.assertEqual(adapter.open_picture(path)[0].getpixel((5, 5)), (255, 0, 0))
+
+    def test_a_colour_profile_is_used(self):
+        profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+        with mock.patch.object(ImageCms, "profileToProfile", return_value=Image.new("RGB", (9, 9), "blue")):
+            self.assertEqual(adapter.open_picture(self.save(Image.new("RGB", (9, 9), "red"), icc_profile=profile))[0].getpixel((1, 1)), (0, 0, 255))
+        self.assertEqual(adapter.open_picture(self.save(Image.new("RGB", (9, 9), "red"), icc_profile=b"damaged"))[0].getpixel((1, 1)), (255, 0, 0))
+
+    def test_what_cannot_be_used(self):
+        path = os.path.join(self.dir, "broken.png")
+        with open(path, "wb") as handle:
+            handle.write(b"not a picture")
+        for path, message in ((path, "cannot be read"), (self.save(Image.new("RGBA", (9, 9), (0, 0, 0, 0))), "fully transparent")):
+            with self.assertRaisesRegex(adapter.Unsuitable, message):
+                self.run_on(path)
+
+
+class RealModel(WithFolder):
+    def test_a_ball(self):
+        picture, arrows, on = ball()
+        path = self.save(picture)
+        seen = {}
+        for settings in ({}, {"detail": "fine"}, {"green": "down"}):
+            got = np.asarray(self.run_on(path, **settings), float) / 127.5 - 1
+            seen[str(settings)] = got
+            if settings != {"green": "down"}:
+                self.assertLess(apart(adapter.unit(got), arrows)[on].mean(), 13, settings)
+        usual, fine, down = seen.values()
+        self.assertGreater(abs(usual - fine).mean(), 0.001)
+        self.assertLess(abs(usual[..., 1] + down[..., 1]).max(), 0.01)
+        self.assertTrue(np.array_equal(usual[..., [0, 2]], down[..., [0, 2]]))
+
+    def test_the_same_every_time_and_see_through_parts_stay(self):
+        picture, _, on = ball(300)
+        picture.putalpha(Image.fromarray((on * 255).astype(np.uint8)))
+        path = self.save(picture)
+        first, second = self.run_on(path), self.run_on(path)
+        self.assertEqual((first.mode, first.size), ("RGBA", (300, 300)))
+        self.assertTrue(np.array_equal(np.asarray(first), np.asarray(second)))
+        self.assertTrue(np.array_equal(np.asarray(first)[..., 3] > 0, on))
+
+    def test_very_small_and_very_long(self):
+        for size in ((1, 1), (3, 900), (1200, 5)):
+            with np.errstate(divide="raise", invalid="raise"):
+                self.assertEqual(self.run_on(self.save(Image.new("RGB", size, "teal"))).size, size)
+
+
+class Protocol(WithFolder):
+    def test_over_the_wire(self):
+        bad = {"capability": "image.analyze.normals@1", "inputs": {"image": {"path": "nothing.png"}}, "output_dir": self.dir}
+        lines = [{"id": 1, "method": "describe"}, {"id": 2, "method": "invoke", "params": bad},
+                 {"id": 3, "method": "invoke", "params": dict(bad, capability="image.other")}, {"id": 4, "method": "shutdown"}]
+        run = subprocess.run([sys.executable, os.path.join(SOURCE, "adapter.py")], capture_output=True, text=True, encoding="utf-8",
+                             input="".join(json.dumps(line) + "\n" for line in lines), timeout=120)
+        replies = [json.loads(line) for line in run.stdout.splitlines()]
+        self.assertEqual(replies[0]["result"]["bindings"], ["image.analyze.normals@1"])
+        self.assertEqual(replies[1]["error"]["data"]["code"], "input.unsuitable")
+        self.assertEqual(replies[2]["error"]["data"]["code"], "provider.failed")
+        self.assertEqual(replies[3]["result"], {"ok": True})
+
+
+if __name__ == "__main__":
+    unittest.main()
