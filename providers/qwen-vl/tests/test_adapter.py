@@ -217,6 +217,15 @@ class Pictures(WithFolder):
             seen = adapter.open_picture(path)
             self.assertEqual([seen.getpixel((0, 5))[0], seen.getpixel((39, 5))[0]], [0, 255], most)
 
+    def test_a_see_through_deep_grey_is_only_that_grey(self):
+        for key in (0, 32896, 65535):
+            samples = np.array([[key, 10000, 32897, 65534]], np.uint16)
+            seen = adapter.open_picture(self.save(Image.fromarray(samples), transparency=key))
+            self.assertEqual([seen.getpixel((x, 0))[0] for x in (1, 2, 3)], [39, 128, 255], key)
+        blank = Image.fromarray(np.full((8, 8), 32896, np.uint16))
+        with self.assertRaisesRegex(adapter.Unsuitable, "fully transparent"):
+            adapter.open_picture(self.save(blank, transparency=32896))
+
     def test_what_cannot_be_used(self):
         path = os.path.join(self.dir, "broken.png")
         with open(path, "wb") as handle:
