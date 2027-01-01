@@ -21,7 +21,6 @@ FIRST = {
     "make a crossword": "document.generate.crossword",
     "edit a photo with words": "image.generate.edit",
     "change a picture from an instruction": "image.generate.edit",
-    "ai photo editor": "image.generate.edit",
     "generate an image from text": "image.generate.from-text",
     "text to image generator": "image.generate.from-text",
     "make a picture from a description": "image.generate.from-text",

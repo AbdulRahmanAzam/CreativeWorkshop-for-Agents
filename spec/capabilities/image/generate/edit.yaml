@@ -1,6 +1,6 @@
 capability: image.generate.edit
 version: 1.0.0
-summary: "Edit a picture with words: an AI photo editor that changes a photo or drawing from a plain instruction, such as make it night, turn the car red or remove the cup."
+summary: "Edit a picture with words: change a photo or drawing from a plain instruction, such as make it night, turn the car red or remove the cup."
 inputs:
   image: { type: Image, primary: true, description: "the picture to change" }
 outputs:
