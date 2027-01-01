@@ -140,9 +140,11 @@ def _to_8bit(picture):
     if picture.mode != "F" and not picture.mode.startswith("I"):
         return picture
     values = np.nan_to_num(np.asarray(picture).astype(np.float64), posinf=0, neginf=0)
-    # The file does not say how many bits are used: take the depth that holds all but a few stray pixels.
+    # A file of 16 bits has their whole range, however dark it is. One of 32 bits, or with fractions, does not say
+    # where white is: there it is the value that all but a few stray pixels stay under.
     top = np.percentile(values, 99.9)
-    most = next((depth for depth in (1, 255, 1023, 4095, 16383, 65535) if top <= depth * 1.01), top)
+    likely = {"F": (1, 255, 65535), "I": (255, 65535)}.get(picture.mode, (65535,))
+    most = next((white for white in likely if top <= white * 1.01), top)
     return Image.fromarray(np.rint(np.clip(values / most, 0, 1) * 255).astype(np.uint8))
 
 

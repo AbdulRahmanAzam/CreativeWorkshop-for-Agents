@@ -170,7 +170,7 @@ class Tags(unittest.TestCase):
         stray = (grey / 255).astype(np.float32)
         stray[3, 3], stray[9, 9] = 3, np.nan
         for name, values in (("deep.png", grey.astype(np.uint16) * 257), ("part.tif", (grey / 255).astype(np.float32)),
-                             ("stray.tif", stray), ("twelve.png", grey.astype(np.uint16) * 16),
+                             ("stray.tif", stray),
                              ("eight.tif", grey.astype(np.int32)), ("float255.tif", grey.astype(np.float32))):
             seen = adapter.look(adapter.open_picture(self.save(Image.fromarray(values), name)))
             self.assertGreater(float(seen @ expected), 0.99, name)
@@ -184,6 +184,11 @@ class Tags(unittest.TestCase):
         blank = Image.fromarray(np.full((8, 8), 32896, dtype=np.uint16))
         with self.assertRaisesRegex(adapter.Unsuitable, "fully transparent"):
             adapter.open_picture(self.save(blank, transparency=32896))
+
+    def test_sixteen_bits_keep_their_range_however_dark_they_are(self):
+        for value, expected in ((255, 1), (4095, 16), (16383, 64), (32768, 128), (65535, 255)):
+            path = self.save(Image.fromarray(np.full((30, 40), value, np.uint16)))
+            self.assertEqual(adapter.open_picture(path).getpixel((5, 5)), (expected,) * 3, value)
 
     def test_transparent_parts_are_white_and_profiles_are_used(self):
         half = Image.new("RGBA", (40, 20), (0, 0, 0, 0))
