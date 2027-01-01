@@ -60,7 +60,7 @@ def _low_halves(opened, path):
 
 
 def open_picture(path):
-    """The picture upright, in sRGB, and on white where it is transparent, or on black when the writing is light."""
+    """The picture upright, in sRGB, and with paper behind it where it is transparent: white, or black when the writing is light."""
     try:
         with open(path, "rb") as handle, Image.open(handle) as opened:     # by its path, a raw TIFF would not be turned
             if getattr(opened, "n_frames", 1) > 1:          # the first picture that moves, not a poster in front of it
@@ -95,21 +95,27 @@ def open_picture(path):
     if cover is not None:
         if cover.getextrema()[1] == 0:
             raise Unsuitable("the picture is fully transparent", "use a picture with something in it")
-        solid = np.asarray(cover) > 127
-        if solid.mean() > 0.5:          # a card or a window with its own paper, and nothing around it
-            behind = tuple(int(shade) for shade in np.median(np.asarray(picture)[solid], axis=0))
+        box = cover.point(lambda value: 255 * (value > 127)).getbbox() or (0, 0, *cover.size)
+        solid = np.asarray(cover.crop(box)) > 127
+        inside = np.asarray(picture.crop(box))[solid]
+        if solid.mean() > 0.5 and np.ptp(inside, axis=0).max() > 30:    # a card or a window with its own paper
+            picture, cover = picture.crop(box), cover.crop(box)         # without its shadow
+            behind = tuple(int(shade) for shade in np.median(inside, axis=0))
         else:
             behind = "black" if np.average(np.asarray(picture.convert("L")), weights=np.asarray(cover)) > 127 else "white"
         picture = Image.composite(picture, Image.new("RGB", picture.size, behind), cover)
     return picture
 
 
-def _ground(grey):
-    """The shade of the paper or screen at every point: the middle one of its surroundings."""
+def _ground(grey, brightest=False):
+    """The shade of the paper or screen at every point: the middle one of its surroundings, or the brightest."""
     picture = Image.fromarray(grey.astype(np.uint8))
     small = picture.copy()
     small.thumbnail((96, 96), Image.Resampling.BOX)
-    ground = small.filter(ImageFilter.MedianFilter(21)).filter(ImageFilter.GaussianBlur(3))
+    if brightest:           # of paper on a table, this keeps more of the edge than the middle one does
+        ground = small.filter(ImageFilter.MaxFilter(9)).filter(ImageFilter.GaussianBlur(5))
+    else:
+        ground = small.filter(ImageFilter.MedianFilter(21)).filter(ImageFilter.GaussianBlur(3))
     return np.asarray(ground.resize(picture.size, Image.Resampling.BICUBIC), np.float32)
 
 
@@ -124,23 +130,31 @@ def _inside(ink):
     return top, bottom, left, right
 
 
+def _unframed(grey):
+    """The picture without a frame. A thin dark line around light paper stays: it can be a box that belongs to the formula."""
+    paper = np.median(grey)
+    top, bottom, left, right = _inside(abs(grey - paper) > 30)
+    if top and grey[0].mean() < paper and top <= 0.06 * min(grey.shape):
+        return np.pad(grey, max(grey.shape) // 5, constant_values=paper)        # paper around it, or the line would count as paper
+    return grey[top:bottom, left:right]
+
+
 def look(picture):
     """The formula alone, dark on white, as the numbers the model is given, and how much of the picture is not paper."""
     grey = np.asarray(picture.convert("L"), np.float32)
-    top, bottom, left, right = _inside(abs(grey - np.median(grey)) > 30)
-    grey = grey[top:bottom, left:right]
+    grey = _unframed(grey)
     ground = _ground(grey)
     apart = grey - ground
     if np.maximum(apart - 12, 0).sum() > np.maximum(-apart - 12, 0).sum():      # a dark screen or a blackboard
         grey, ground = 255 - grey, 255 - ground
     if np.ptp(np.percentile(ground, (5, 95))) > 20:     # shadows
-        grey = np.clip(grey / np.maximum(ground, 1), 0, 1) * 255
+        grey = np.clip(grey / np.maximum(_ground(grey, brightest=True), 1), 0, 1) * 255
     paper = np.median(grey)
     busy = float((abs(grey - paper) > 25).mean()) if min(grey.shape) > 60 else 0    # a small picture can be all ink
     # a line is dark over a few pixels side by side, a speck is not
     around = np.asarray(Image.fromarray(grey.astype(np.uint8)).filter(ImageFilter.BoxBlur(1)), np.float32)
     brighter = grey[grey > paper]           # the grain of the paper, where there is no ink
-    grain = 0.6 * float((brighter - paper).mean()) if brighter.size else 0
+    grain = min(0.6 * float((brighter - paper).mean()), 12) if brighter.size else 0      # more is not grain
     dark = grey[around < paper - max(12, 5 * grain)]
     if not dark.size:
         dark = grey[grey < paper - max(40, 15 * grain)]
@@ -180,18 +194,22 @@ def write(given):
         if last == END:
             return pieces, sure, True
         pieces.append(last)
-        if any(pieces[-120:-step] == pieces[-120 + step:] for step in range(1, 21)) and len(pieces) >= 120:
-            break                           # it says the same again and again
+        if any(len(pieces) >= long and pieces[-long:-step] == pieces[-long + step:]
+               for steps, long in ((range(1, 5), 120), (range(5, 21), 320)) for step in steps):
+            break                           # it says the same again and again, longer than the rows of a matrix do
     return pieces, sure, False
 
 
 def tidy(latex):
     """The formula without the brackets around it and without spaces that mean nothing."""
     latex = re.sub(r"\\begin\{(equation|displaymath|math)\*?\}|\\end\{(equation|displaymath|math)\*?\}", " ", latex)
-    latex = re.sub(r"\\(begin|end)\{(align|gather)\*?\}", r"\\\1{\2ed}", latex)
-    lines = [line.strip() for line in re.split(r"(?<!\\)\\[\[\]()]", latex)]
+    latex = re.sub(r"\\(begin|end)\{(align|gather)\*?\}", r"\\\1{\2ed}", latex).replace("{split}", "{aligned}")
+    lines = [line.strip() for line in re.split(r"(?<!\\)\\[\[\]()]|(?<=\\\\)\\\]", latex)]
     lines = [line for line in lines if line]
-    latex = lines[0] if len(lines) == 1 else r"\begin{gathered} " + r" \\ ".join(lines) + r" \end{gathered}" if lines else ""
+    latex = r" \\ ".join(lines)
+    if len(lines) > 1:
+        block = "aligned" if any(re.search(r"(?<!\\)&", line) and "\\begin" not in line for line in lines) else "gathered"
+        latex = rf"\begin{{{block}}} {latex} \end{{{block}}}"
     latex = re.sub(r"(\\[bB]ig+[lr]?)\s*\{\s*(\\[{}|]|[^\s{}\\a-zA-Z])\s*\}", r"\1\2", latex)
     latex = re.sub(r"(\\[bB]ig+[lr]?)\s*\{\s*(\\[a-zA-Z]+)\s*\}", r"\1\2 ", latex)
     kept = re.split(r"(\\(?:text[a-z]*|mbox)\s*\{[^{}]*\})", latex)
@@ -217,11 +235,11 @@ def read(picture):
         raise Unsuitable("no formula could be read in the picture", "cut the picture to one formula, with little around it")
     warnings = []
     if busy > MUCH:
-        warnings.append("This may not be a formula: most of the picture is dark or coloured. Cut it to the formula alone.")
+        warnings.append("This may not be a formula: much of the picture is dark or coloured. Cut it to the formula alone.")
     if not ended or not whole(latex):
         warnings.append("The formula is too long or too unclear, so it is not complete. Cut the picture into parts.")
     doubtful = [words.decode([piece]).strip() for piece, chance in zip(pieces, sure) if chance < DOUBT]
-    doubtful = [word for word in dict.fromkeys(doubtful) if re.search(r"[^\s{}]", re.sub(r"[.,]?\\[\[\]()]", "", word))]
+    doubtful = [word for word in dict.fromkeys(doubtful) if re.search(r"[^\s{}]", re.sub(r"[.,]?\\[\[\]()]|\\$", "", word))]
     if doubtful:
         more = f" and {len(doubtful) - 4} more" if len(doubtful) > 5 else ""
         warnings.append("Compare the result with the picture. Hard to read: " + "  ".join(doubtful[:4 if more else 5]) + more)

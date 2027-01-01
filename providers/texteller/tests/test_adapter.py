@@ -52,7 +52,9 @@ class Tidy(unittest.TestCase):
             self.assertEqual(got, expected, given)
 
     def test_lines_and_surroundings(self):
-        for given, expected in ((r"\[a=1\] \[b=2\]", r"\begin{gathered} a=1 \\ b=2\end{gathered}"), (r"\[a \\[2pt] b\]", r"a \\[2pt] b"),
+        for given, expected in ((r"\[a=1\] \[b=2\]", r"\begin{gathered} a=1 \\ b=2\end{gathered}"), (r"\[a \\[2pt] b\]", r"a \\[2pt] b"), (r"\[a\\\]", "a"),
+                                (r"\[a&=b\] \[c&=d\]", r"\begin{aligned} a&=b \\ c&=d\end{aligned}"), (r"\begin{split}a\end{split}", r"\begin{aligned}a\end{aligned}"),
+                                (r"\[\begin{gather*}a\end{gather*}\]", r"\begin{gathered}a\end{gathered}"), (r"\begin{displaymath}x\end{displaymath}", "x"),
                                 (r"\begin{align*}a&=b\\c&=d\end{align*}", r"\begin{aligned}a&=b\\c&=d\end{aligned}"),
                                 (r"\begin{equation}x\end{equation}", "x"), (r"\[x\ \]", "x"), (r"\[x \\ \]", "x"), (r"\[x\,\]", r"x\,"),
                                 (r"\[\{a\}\]", r"\{a\}"), (r"\[\alpha\]", r"\alpha"), (r"\[\textsf{ a b } c\]", r"\textsf{ a b } c"), (r"\[\]", "")):
@@ -109,11 +111,24 @@ class WhatTheModelIsGiven(unittest.TestCase):
             specks.putpixel(place, (200, 200, 200))
         np.testing.assert_allclose(self.given(specks), expected, atol=0.02)
 
+    def test_a_frame_of_any_width_and_shade_does_not_hide_the_formula(self):
+        formula = Image.open(FORMULA).convert("RGB")
+        for picture in (formula, ImageOps.invert(formula)):
+            for wide in (1, 2, 3, 5, 8, 12, 25):
+                for shade in (0, 60, 128, 255):
+                    got = self.given(ImageOps.expand(picture, wide, (shade,) * 3))
+                    share = (got < 0.5).mean()
+                    self.assertTrue(0.012 < share < 0.08, (wide, shade, share))
+
     def test_a_frame_is_left_out(self):
         for paper, ink in ((255, 0), (0, 255)):
             expected = adapter.look(self.drawn(paper, ink))[0]
             for wide in (1, 3, 10, 20):
                 framed = ImageOps.expand(self.drawn(paper, ink), wide, (ink,) * 3)
+                if paper == 255 and wide < 6:               # this can be a box that belongs to the formula
+                    self.assertLess(self.given(framed)[:140, 0].max(), 0.6)
+                    self.assertGreater(self.given(framed)[20:40, 20:400].min(), 0.9)
+                    continue
                 np.testing.assert_allclose(adapter.look(framed)[0], expected, atol=0.05, err_msg=str((paper, wide)))
         bar = Image.new("RGB", (200, 60), "white")          # a line over the whole width is no frame
         bar.paste("black", (0, 0, 200, 4))
@@ -137,6 +152,12 @@ class WhatTheModelIsGiven(unittest.TestCase):
         self.assertGreater(got[48:].min(), 0.9)
         picture[30, 400] = 0                                # but a dark dot is
         self.assertGreater(np.where((self.given(Image.fromarray(picture)) < 0.5).any(1))[0].max(), 90)
+
+    def test_a_bright_part_is_not_grain(self):
+        picture = np.full((300, 900), 110, np.uint8)
+        picture[:, 700:] = 250                              # a window or a lamp beside the blackboard
+        picture[140:160, 100:500] = 20
+        self.assertGreater((self.given(Image.fromarray(picture)) < 0.5).mean(), 0.01)
 
     def test_how_much_is_not_paper(self):
         self.assertAlmostEqual(adapter.look(self.drawn())[1], 200 * 20 / 30000, delta=0.01)
@@ -199,6 +220,8 @@ class TheAnswer(WithFolder):
         torn = [0, 0, 0, 5, 5.1, 0]
         (latex, certainty, warnings), _ = self.answer([torn, [0, 0, 0, 20, 0, 0], torn, [0, 0, 20, 0, 0, 0]], {3: "x", 4: r"\kappa "})
         self.assertEqual(latex, r"\kappa x\kappa")
+        (_, least, _), _ = self.answer([[0, 0, 0, 20], [0, 0, 0, 1], [0, 0, 20, 0]], {3: "x"})
+        self.assertAlmostEqual(least, 0.475, delta=0.01)        # the least certain piece, not the first
         self.assertAlmostEqual(certainty, 0.52, delta=0.02)
         (_, _, none), _ = self.answer([[0, 0, 0, 10, 8], [0, 0, 20, 0, 0]], {3: "x"})          # 88 to 12
         self.assertEqual((len(warnings), none), (1, []))
@@ -231,9 +254,16 @@ class TheAnswer(WithFolder):
         (_, _, warnings), asked = self.answer([[0, 0, 0, 20, 0], [0, 0, 0, 0, 20]] * 300, {3: "x", 4: "+"})
         self.assertEqual(len(asked), 120)
         self.assertIn("not complete", warnings[0])
+        row = [[0, 0, 0, 20, 0]] * 9 + [[0, 0, 0, 0, 20]]
+        (_, _, warnings), asked = self.answer(row * 20 + [[0, 0, 20, 0, 0]], {3: "0", 4: r"\\ "})       # a large matrix
+        self.assertEqual((len(asked), warnings), (201, []))
+        (_, _, warnings), asked = self.answer(row * 99, {3: "0", 4: r"\\ "})
+        self.assertEqual(len(asked), 320)
 
     def test_the_brackets_around_it_are_not_called_hard_to_read(self):
         (_, _, warnings), _ = self.answer([[0, 0, 0, 20, 0], [0, 0, 0, 5, 5.1], [0, 0, 20, 0, 0]], {3: "x", 4: r".\]"})
+        self.assertEqual(warnings, [])
+        (_, _, warnings), _ = self.answer([[0, 0, 0, 20, 0], [0, 0, 0, 5, 5.1], [0, 0, 20, 0, 0]], {3: "x", 4: "\\[\\"})
         self.assertEqual(warnings, [])
 
     def test_what_is_put_around_it(self):
@@ -268,7 +298,7 @@ class Pictures(WithFolder):
             path = self.deep([[key, *almost]], key, turned)
             with mock.patch.object(Image, "composite", wraps=Image.composite) as made:
                 adapter.open_picture(path)
-            self.assertEqual(list(made.call_args.args[2].tobytes()), [0, 255, 255, 255, 255], turned)
+            self.assertEqual(list(made.call_args.args[2].tobytes()), [255] * 4, turned)      # the see-through one is cut off
         with self.assertRaisesRegex(adapter.Unsuitable, "fully transparent"):
             adapter.open_picture(self.deep([[key, key]], key))
 
@@ -296,7 +326,7 @@ class Pictures(WithFolder):
             with self.subTest(key=key):
                 samples = np.array([[key, 10000, 32897, 65534]], dtype=np.uint16)
                 seen = adapter.open_picture(self.save(Image.fromarray(samples), transparency=key))
-                self.assertEqual(list(seen.convert("L").get_flattened_data()), [128, 39, 128, 255])     # on the middle one of the others
+                self.assertEqual(list(seen.convert("L").get_flattened_data()), [39, 128, 255])         # without the see-through one
         blank = Image.fromarray(np.full((8, 8), 32896, dtype=np.uint16))
         with self.assertRaisesRegex(adapter.Unsuitable, "fully transparent"):
             adapter.open_picture(self.save(blank, transparency=32896))
@@ -319,6 +349,13 @@ class Pictures(WithFolder):
             picture.paste((0, 0, 0, 0), (0, 0, 5, 5))
             picture.paste((200, 90, 90, 255), (20, 10, 40, 20))
             self.assertEqual(adapter.open_picture(self.save(picture)).getpixel((1, 1)), paper)
+            canvas = Image.new("RGBA", (200, 100), (0, 0, 0, 0))            # and its shadow is not writing
+            canvas.paste((0, 0, 0, 90), (45, 25, 115, 75))
+            canvas.paste(picture, (50, 30))
+            self.assertEqual(adapter.open_picture(self.save(canvas)).size, (60, 40))
+        bar = Image.new("RGBA", (60, 40), (0, 0, 0, 0))                     # one stroke is not a card
+        bar.paste("black", (10, 10, 50, 14))
+        self.assertEqual(adapter.open_picture(self.save(bar)).getpixel((1, 1)), (255, 255, 255))
 
     def test_profiles_and_phone_photos(self):
         profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
