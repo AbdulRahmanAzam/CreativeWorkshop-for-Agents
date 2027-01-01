@@ -10,7 +10,7 @@ import zlib
 from unittest import mock
 
 import numpy as np
-from PIL import Image, ImageCms
+from PIL import Image, ImageCms, ImageOps
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SOURCE = os.path.join(os.path.dirname(HERE), "src")
@@ -200,7 +200,7 @@ class WhatTheModelIsGiven(unittest.TestCase):
     def test_the_picture_is_not_too_large_to_open(self):
         with mock.patch.object(Image, "open", side_effect=Image.DecompressionBombError("large")):
             with self.assertRaisesRegex(adapter.Unsuitable, "too many pixels"):
-                adapter.open_picture("large.png")
+                adapter.open_picture(__file__)
 
 
 class Pictures(WithFolder):
@@ -290,6 +290,18 @@ class Pictures(WithFolder):
             self.assertEqual(list(adapter.open_picture(path)[1].tobytes()), [0, 255, 255, 255, 255], turned)
         with self.assertRaisesRegex(adapter.Unsuitable, "fully transparent"):
             adapter.open_picture(self.deep([[key, key]], key))
+
+    def test_an_uncompressed_tiff_is_turned_too(self):
+        grey = Image.fromarray(np.add.outer(np.arange(54), np.arange(90)).astype(np.uint8))
+        for turn in range(1, 9):
+            noted = grey.copy()
+            noted.getexif()[274] = turn
+            upright = ImageOps.exif_transpose(noted).convert("RGB")
+            self.assertEqual(upright.size, (54, 90) if turn > 4 else (90, 54))
+            for how in ("raw", "tiff_lzw"):
+                path = self.save(grey, "scan.tif", compression=how, tiffinfo={274: turn})
+                seen = adapter.open_picture(path)[0]
+                self.assertEqual((seen.size, seen.tobytes()), (upright.size, upright.tobytes()), (turn, how))
 
     def test_a_poster_before_an_animation_is_not_used(self):
         poster, moving = Image.new("RGBA", (9, 9), (0, 0, 0, 0)), [Image.new("RGBA", (9, 9), colour) for colour in ("red", "blue")]
