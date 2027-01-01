@@ -257,6 +257,23 @@ class IdCard(unittest.TestCase):
         found = pictures(self.run_on({"front_corners": "whole"}, front=self.save("scan.png", card()))["path"])[0][0]
         self.assertEqual(side_of(found[0], RED), "top")
 
+    def test_the_back_follows_a_front_whose_corners_were_given(self):
+        for turn in (0, 90, 180, 270):
+            for size in ((1200, 900), (900, 1200)):
+                with self.subTest(turn=turn, size=size):
+                    picture, corners = photo(size=size, turn=turn, width=600)
+                    text = ";".join(f"{x:.1f},{y:.1f}" for x, y in corners)
+                    path = self.save("side.png", picture)
+                    result = self.run_on({"front_corners": text}, front=path, back=path)
+                    for found, _, _ in pictures(result["path"])[0]:
+                        self.assertEqual((side_of(found, RED), side_of(found, GREEN)), ("top", "left"))
+                    self.assertEqual("turn_back" in " ".join(result["props"].get("warnings", [])), turn != 0)
+
+    def test_a_back_photographed_another_way_than_the_front_is_pointed_out(self):
+        lying, standing = (self.save(f"{turn}.png", photo(turn=turn, size=(1000, 1000))[0]) for turn in (0, 90))
+        for front, back in ((lying, standing), (standing, lying)):
+            self.assertIn("turn_back", " ".join(self.run_on({}, front=front, back=back)["props"]["warnings"]))
+
     def test_corners_of_another_shape_are_pointed_out(self):
         result = self.run_on({"front_corners": "whole"}, front=self.save("front.png", photo()[0]))
         self.assertIn("stretched", " ".join(result["props"]["warnings"]))

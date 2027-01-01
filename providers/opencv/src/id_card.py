@@ -483,10 +483,13 @@ def copy(front, back, settings, out_dir, detector):
                 turns = known[1] % 2 * 3
             else:
                 turns = 3 if upright else 0
-            if given is None and (upright or turns):
+            if given is None and (upright or turns or known is not None and known[0] != upright):
                 notes.append(f"No face shows which way the {side} is up. If it is wrong, use turn_{side}.")
         if side == "front":
             known = upright, turns
+            if given is not None:               # its corners say which way is up; put that the way a found card has it
+                lying, stood = _lying(quad, (wide, high), long / short)
+                known = stood, -int(np.argmin(np.linalg.norm(lying - given[0], axis=1))) % 4
         turns = (turns + int(settings.get(f"turn_{side}") or 0) // 90) % 4
         card = np.ascontiguousarray(np.rot90(card, -turns))
         if gray:
