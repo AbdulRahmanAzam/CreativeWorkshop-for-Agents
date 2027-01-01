@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unicodedata
 import zipfile
 
@@ -29,6 +30,26 @@ class Stop(Exception):
     def __init__(self, code, message, fix):
         super().__init__(message)
         self.code, self.fix = code, fix
+
+
+def _repair(fresh, folder, whole):
+    """Put the missing parts into a folder that is there already. Other runs may be using it or doing the same."""
+    for attempt in range(20):
+        if whole():
+            return
+        try:
+            for place, _, names in os.walk(fresh):
+                goal = os.path.join(folder, os.path.relpath(place, fresh))
+                os.makedirs(goal, exist_ok=True)
+                for name in names:
+                    source, target = os.path.join(place, name), os.path.join(goal, name)
+                    if not os.path.isfile(target) or os.path.getsize(target) != os.path.getsize(source):
+                        os.replace(source, target)      # each part at once, never half of it
+        except OSError:
+            time.sleep(0.1)
+    if not whole():
+        raise Stop("provider.failed", "the program that makes the pictures is damaged and cannot be repaired",
+                   f"close other runs of it, check that no virus scanner blocks it, and delete {folder}")
 
 
 def unpacked(archive, folder):
@@ -54,8 +75,7 @@ def unpacked(archive, folder):
                 try:
                     os.rename(fresh, folder)        # all at once, so that nobody sees half of it
                 except OSError:
-                    if not whole():                 # damaged, and not just unpacked by another run
-                        shutil.copytree(fresh, folder, dirs_exist_ok=True)
+                    _repair(fresh, folder, whole)
             finally:
                 shutil.rmtree(fresh, ignore_errors=True)
     return os.path.join(folder, name)
@@ -203,7 +223,7 @@ def _trouble(code, said):
         return "this macOS is too old for the program", "update to macOS 26 or newer"
     lines = [line.strip() for line in re.split(r"[\r\n]+", said) if re.search(r"error|fail|\[E\]", line, re.I)]
     reason = lines[-1][:300] if lines else f"the program stopped with code {code}"
-    if code in (-9, 137) or re.search(r"memory|alloc", reason, re.I):
+    if code in (-9, 137) or re.search(r"memory|alloc", " ".join(lines), re.I):
         return reason, "close other programs to free memory, or make the picture smaller"
     return reason, "try again with a smaller picture"
 
