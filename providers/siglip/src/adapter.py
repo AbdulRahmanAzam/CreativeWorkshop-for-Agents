@@ -158,7 +158,12 @@ def open_picture(path):
         raise Unsuitable("the picture has too many pixels", "make it smaller first; 1000 pixels are plenty here") from None
     except (OSError, SyntaxError, ValueError):
         raise Unsuitable("the file cannot be read as a picture", "check that it opens in a picture viewer") from None
-    cover = picture.convert("RGBA").getchannel("A") if picture.has_transparency_data else None
+    if picture.mode.startswith("I") and "transparency" in picture.info:
+        # Compare before RGBA conversion clips different deep greys to the same value.
+        opaque = np.asarray(picture) != picture.info["transparency"]
+        cover = Image.fromarray(opaque.astype(np.uint8) * 255)
+    else:
+        cover = picture.convert("RGBA").getchannel("A") if picture.has_transparency_data else None
     profile = picture.info.get("icc_profile")
     picture = _to_8bit(picture)
     if profile:

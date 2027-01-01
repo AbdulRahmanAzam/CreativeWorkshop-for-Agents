@@ -175,6 +175,16 @@ class Tags(unittest.TestCase):
             seen = adapter.look(adapter.open_picture(self.save(Image.fromarray(values), name)))
             self.assertGreater(float(seen @ expected), 0.99, name)
 
+    def test_deep_png_transparency_uses_the_original_sample(self):
+        for key in (0, 32896, 65535):
+            with self.subTest(key=key):
+                samples = np.array([[key, 10000, 32897, 65534]], dtype=np.uint16)
+                seen = adapter.open_picture(self.save(Image.fromarray(samples), transparency=key))
+                self.assertEqual(list(seen.convert("L").get_flattened_data()), [255, 39, 128, 255])
+        blank = Image.fromarray(np.full((8, 8), 32896, dtype=np.uint16))
+        with self.assertRaisesRegex(adapter.Unsuitable, "fully transparent"):
+            adapter.open_picture(self.save(blank, transparency=32896))
+
     def test_transparent_parts_are_white_and_profiles_are_used(self):
         half = Image.new("RGBA", (40, 20), (0, 0, 0, 0))
         half.paste((255, 0, 0, 255), (0, 0, 20, 20))
