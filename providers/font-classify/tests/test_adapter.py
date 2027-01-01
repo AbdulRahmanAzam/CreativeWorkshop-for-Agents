@@ -67,6 +67,14 @@ class TheList(unittest.TestCase):
 
 
 class Words(unittest.TestCase):
+    def test_tightly_cropped_word_on_plain_paper(self):
+        for text in ("Sale", "SALE"):
+            with self.subTest(text=text):
+                pieces, photo = adapter.words(drawn(text, around=0))
+                self.assertFalse(photo)
+                reference, _ = adapter.words(drawn(text))
+                np.testing.assert_array_equal(np.asarray(pieces[0]), np.asarray(reference[0]))
+
     def test_the_same_words_on_any_plain_background(self):
         expected, photo = adapter.words(drawn("Summer\nSale"))
         self.assertEqual((len(expected), photo), (6, False))            # two words, and their halves

@@ -228,6 +228,14 @@ def words(picture, inside=False):
     if shrink < 1:
         picture = picture.resize([max(1, round(length * shrink)) for length in picture.size], Image.Resampling.BOX)
     given = picture
+    # Give letters that touch the edge of plain paper room before resizing.
+    pixels = np.asarray(picture)
+    rim = np.concatenate((pixels[0], pixels[-1], pixels[:, 0], pixels[:, -1]))
+    paper = np.median(rim, axis=0)
+    on_paper = np.max(abs(rim - paper), axis=1) < 6
+    if 0.6 < on_paper.mean() < 1:
+        pad = max(2, round(min(picture.size) * 0.05))
+        picture = ImageOps.expand(picture, pad, tuple(int(channel) for channel in paper))
     if max(picture.size) < 500:           # small letters have too few points to be told from specks
         picture = picture.resize([length * 3 for length in picture.size], Image.Resampling.BICUBIC)
     shades = cv2.cvtColor(np.asarray(picture), cv2.COLOR_RGB2LAB).astype(np.float32)
