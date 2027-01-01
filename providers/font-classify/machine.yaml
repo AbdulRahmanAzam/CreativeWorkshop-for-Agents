@@ -1,7 +1,7 @@
 machine: font-classify
 kind: provider
 implements: provider-protocol@1
-summary: Names the font in a picture with font-classify, a small model that knows about 1,650 font families of Google Fonts, on the CPU. A download of about 64 MB.
+summary: Names the font in a picture with font-classify, a small model that knows about 1,600 font families of Google Fonts, on the CPU. A download of about 64 MB.
 
 upstream:
   repo: https://github.com/Storia-AI/font-classify

@@ -5,6 +5,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zlib
 from unittest import mock
@@ -51,10 +52,11 @@ class TheList(unittest.TestCase):
         with open(os.path.join(SOURCE, "fonts.json"), encoding="utf-8") as handle:
             known = json.load(handle)
         self.assertEqual(len(known["classes"]), 3473)
-        self.assertEqual(set(known["classes"]), set(range(-1, len(known["families"]))))
+        self.assertEqual(set(known["classes"]), set(range(-2, len(known["families"]))))        # -1 is gone, -2 has no Latin letters
         names = [name for name, _ in known["families"]]
         self.assertEqual(len(names), len(set(names)))
         self.assertLessEqual({"Lobster", "Cormorant Garamond", "Press Start 2P", "Open Sans"}, set(names))
+        self.assertFalse({"Adobe Blank", "Redacted", "Noto Color Emoji", "Flow Block"} & set(names))
         self.assertEqual({kind for _, kind in known["families"]}, {"sans serif", "serif", "display", "handwriting", "monospace"})
 
 
@@ -66,7 +68,7 @@ class Words(unittest.TestCase):
             pieces, photo = adapter.words(drawn("Summer\nSale", paper=paper, ink=ink))
             self.assertEqual((len(pieces), photo), (6, False), paper)
             for piece, one in zip(pieces, expected):
-                self.assertLess(max(abs(a - b) for a, b in zip(piece.size, one.size)), 4, paper)
+                self.assertLess(max(abs(a / b - 1) for a, b in zip(piece.size, one.size)), 0.1, paper)
                 near = np.asarray(piece.resize(one.size).convert("L"), np.float32) - np.asarray(one.convert("L"), np.float32)
                 self.assertLess(abs(near).mean(), 14, paper)
 
@@ -102,12 +104,12 @@ class Words(unittest.TestCase):
 
     def test_the_largest_words_come_first_and_not_too_many(self):
         page = Image.new("RGB", (900, 900), "white")
-        page.paste(drawn("Title", 130, around=5), (30, 30))
+        page.paste(drawn("Title words", 60, around=5), (30, 30))
         for n in range(9):
-            page.paste(drawn("small words", 26, around=2), (30, 260 + 60 * n))
+            page.paste(drawn("more words", 40, around=2), (30, 160 + 75 * n))
         pieces, photo = adapter.words(page)
         self.assertEqual((len(pieces), photo), (adapter.PIECES, False))
-        self.assertGreater(pieces[0].height, 2 * pieces[1].height)
+        self.assertGreater(pieces[0].height, 1.2 * pieces[-1].height)
 
     def test_soft_shades_are_plain_and_photos_are_sliced(self):
         text = np.asarray(drawn("Summer Sale", paper="white"), np.float32)
@@ -132,6 +134,63 @@ class Words(unittest.TestCase):
                 self.assertGreaterEqual(sum(piece.width for piece in pieces), size[0])
             self.assertEqual(np.asarray(pieces[-1])[0, -1, 0], (size[0] - 1) % 251)
 
+    def found(self, picture, size=None):
+        pieces, photo = adapter.words(picture)
+        self.assertFalse(photo)
+        self.assertTrue(pieces)
+        return pieces
+
+    def test_narrow_letters_only(self):
+        for text in ("l", "Illi", "i", "1"):
+            self.found(drawn(text))
+
+    def test_a_few_words_on_a_large_page(self):
+        page = Image.new("RGB", (1500, 1100), "white")
+        page.paste(drawn("Sale", 40, around=5), (600, 500))
+        self.assertLess(max(piece.height for piece in self.found(page)), 90)
+
+    def test_letters_that_differ_in_colour_only(self):
+        picture = drawn("Summer", paper=(70, 140, 70), ink=(205, 95, 80))
+        self.assertLess(np.ptp(np.asarray(picture.convert("L"), np.int16)), 20)
+        self.assertEqual(len(self.found(picture)), len(self.found(drawn("Summer"))))
+
+    def test_small_print_does_not_speak_for_the_headline(self):
+        page = Image.new("RGB", (900, 700), "white")
+        page.paste(drawn("Title", 110, around=5), (30, 30))
+        for n in range(6):
+            page.paste(drawn("small print", 24, around=2), (30, 260 + 60 * n))
+        self.assertGreater(min(piece.height for piece in self.found(page)), 70)
+
+    def test_lettering_on_a_button(self):
+        page = Image.new("RGB", (700, 300), "white")
+        page.paste(drawn("Order", 50, "navy", "white"), (200, 90))
+        piece, one = self.found(page)[0], self.found(drawn("Order", 50))[0]
+        self.assertLess(abs(piece.width / piece.height - one.width / one.height), 0.3)
+        self.assertGreater((np.asarray(piece.convert("L")) > 200).mean(), 0.5)          # the letters, not the box
+
+    def test_letters_are_not_cut_through(self):
+        for piece in self.found(drawn("Order", 60)) + self.found(drawn("Summer", 60)):
+            ink = np.asarray(piece.convert("L")) < 128
+            used = np.flatnonzero(ink.any(axis=0))
+            runs = np.split(used, np.flatnonzero(np.diff(used) > 1) + 1)
+            self.assertGreater(min(len(run) for run in runs), 0.05 * piece.height)
+
+    def test_a_fat_letter_is_not_a_button(self):
+        picture = Image.new("RGB", (400, 400), "white")
+        ImageDraw.Draw(picture).ellipse((60, 60, 340, 340), fill="black")
+        ImageDraw.Draw(picture).ellipse((160, 140, 240, 260), fill="white")
+        piece = np.asarray(self.found(picture)[0].convert("L"))
+        self.assertLess(piece[piece.shape[0] // 2, piece.shape[1] // 4], 50)
+
+    def test_many_specks_take_no_age(self):
+        dots = np.full((1000, 1600), 255, np.uint8)
+        for down in range(3):
+            for right in range(3):
+                dots[4 + down::10, 4 + right::10] = 0
+        start = time.perf_counter()
+        adapter.words(Image.fromarray(dots).convert("RGB"))
+        self.assertLess(time.perf_counter() - start, 20)
+
     def test_nothing_to_see(self):
         for shade in ("white", "black", (120, 130, 125)):
             with self.assertRaisesRegex(adapter.Unsuitable, "no lettering"):
@@ -139,12 +198,12 @@ class Words(unittest.TestCase):
 
 
 class TheAnswer(WithFolder):
-    FAMILIES = [["One", "serif"], ["Two Words", "display"], ["Redacted", "display"], ["Zilla Slab Highlight", "serif"]]
+    FAMILIES = [["One", "serif"], ["Two Words", "display"], ["Zilla Slab Highlight", "serif"]]
 
     def answer(self, scores, photo=False, **settings):
         model = mock.Mock()
         model.run.side_effect = [[np.array([row], np.float32)] for row in scores]
-        loaded = {"model": model, "families": self.FAMILIES, "classes": np.array([0, 0, 1, -1, 2, 3])}
+        loaded = {"model": model, "families": self.FAMILIES, "classes": np.array([0, 0, 1, -1, -2, 2])}
         with mock.patch.dict(adapter._LOADED, loaded, clear=True), \
                 mock.patch.object(adapter, "words", return_value=([Image.new("RGB", (40, 20), "black")] * len(scores), photo)):
             return self.run_on(LETTERING, **settings), model
@@ -175,6 +234,10 @@ class TheAnswer(WithFolder):
         self.assertLess(fonts[0]["score"], 0.1)
         self.assertIn("No font fits clearly", props["warnings"][0])
 
+    def test_a_busy_background_is_said(self):
+        self.assertIn("busy", self.answer([[9, 0, 0, 0, 0, 0]], True)[0][1]["warnings"][0])
+        self.assertNotIn("warnings", self.answer([[9, 0, 0, 0, 0, 0]])[0][1])
+
     def test_blocks_are_not_lettering(self):
         for scores, photo in (([0, 0, 0, 0, 9, 0], False), ([0, 0, 0, 0, 0, 9], True)):
             with self.assertRaisesRegex(adapter.Unsuitable, "no lettering could be read"):
@@ -182,7 +245,7 @@ class TheAnswer(WithFolder):
         self.assertEqual(self.answer([[0, 0, 0, 0, 0, 9]])[0][1]["font"], "Zilla Slab Highlight")
 
     def test_how_many(self):
-        for most, count in ((1, 1), (3, 3), (50, 4)):
+        for most, count in ((1, 1), (3, 3), (50, 3)):
             self.assertEqual(len(self.answer([[9, 0, 0, 0, 0, 0]], most=most)[0][0]), count)
 
 

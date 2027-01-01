@@ -16,11 +16,10 @@ from PIL import Image, ImageCms, ImageOps
 
 SIDE = 320              # the model sees a square of this size
 LARGEST = 1600          # larger pictures are made smaller before the words are looked for
+MANY = 600              # letters that are looked at; halftones and noise have far more specks
 PIECES = 6              # more words than this change little
 LONG = 6                # a piece is at most this many times as long as it is high
 BUSY = 0.12             # above this much unrest between the letters, the picture is a photo and not a plain background
-# These draw blocks and bars in place of letters, so the model names them when it sees no letters at all.
-NO_LETTERS = ("Redacted", "Flow Block", "Flow Circular", "Flow Rounded", "Libre Barcode")
 _LOADED = {}
 
 
@@ -105,7 +104,8 @@ def open_picture(path):
         box = cover.point(lambda value: 255 * (value > 127)).getbbox() or (0, 0, *cover.size)
         solid = np.asarray(cover.crop(box)) > 127
         inside = np.asarray(picture.crop(box))[solid]
-        if solid.mean() > 0.5 and np.ptp(inside, axis=0).max() > 30:    # a card or a window with its own paper
+        rim = np.concatenate([solid[0], solid[-1], solid[:, 0], solid[:, -1]])
+        if rim.mean() > 0.8 and np.ptp(inside, axis=0).max() > 30:      # a card or a window with its own paper
             picture, cover = picture.crop(box), cover.crop(box)         # without its shadow
             behind = tuple(int(shade) for shade in np.median(inside, axis=0))
         else:
@@ -147,28 +147,42 @@ def _beside(one, other):
     return together > 0.5 * low and max(one[0], other[0]) - min(one[2], other[2]) < 1.5 * tall
 
 
-def _letters(light):
-    """The best reading of what is a letter: (how dark each point is, where letters are, lines). Or None."""
+def _letters(shades, light):
+    """The best reading of what is a letter: (how far each point is from the paper, where letters are, lines). Or None."""
     best, most = None, 0
-    for behind in (np.float32(np.median(light)), _ground(light)):
-        for away in (behind - light, light - behind):           # dark letters, then light ones
-            away = np.clip(away, 0, 255)
-            if np.percentile(away, 99.5) < 20:
-                continue
-            level = max(12, cv2.threshold(away.astype(np.uint8), 0, 255, cv2.THRESH_OTSU)[0])
-            count, parts, sizes, _ = cv2.connectedComponentsWithStats((away > level).astype(np.uint8), connectivity=8)
-            good = [n for n in range(1, count) if sizes[n, 3] >= 8 and sizes[n, 4] >= 20 and sizes[n, 3] < 0.9 * light.shape[0]
-                    and sizes[n, 2] < 0.95 * light.shape[1] and sizes[n, 4] < 0.3 * light.size]
-            if not good:
-                continue
-            order = sorted(good, key=lambda n: sizes[n, 3])
-            ink = np.cumsum([sizes[n, 4] for n in order])
-            usual = sizes[order[int(np.searchsorted(ink, ink[-1] / 2))], 3]
-            lines = _lines([sizes[n, :4] for n in good], usual)
-            score = sum(line[4] * (1 if line[4] > 2 else 0.3) for line in lines if line[3] - line[1] > 0.4 * usual) / (1 + 0.02 * (count - 1))
-            if score > most:
-                best, most = (away, np.isin(parts, good), lines), score
+    ground = _ground(light)
+    paper = np.median(shades.reshape(-1, 3), axis=0)
+    ways = [side for behind in (np.float32(np.median(light)), ground) for side in (behind - light, light - behind)]     # dark letters, light ones
+    ways.append(np.sqrt(((shades - paper) ** 2).sum(axis=2)))                   # and ones that only differ in colour
+    for away in ways:
+        away = np.clip(away, 0, 255)
+        if _strongest(away) < 20:
+            continue
+        level = max(12, cv2.threshold(away[away > 6].astype(np.uint8), 0, 255, cv2.THRESH_OTSU)[0])
+        count, parts, sizes, _ = cv2.connectedComponentsWithStats((away > level).astype(np.uint8), connectivity=8)
+        wide, high, ink = sizes[:, 2], sizes[:, 3], sizes[:, 4]
+        good = (high >= 6) & (ink >= 12) & (high < 0.95 * light.shape[0]) & (wide < 0.97 * light.shape[1]) & (ink < 0.45 * light.size)
+        good[0] = False
+        chosen = np.flatnonzero(good)
+        chosen = chosen[np.argsort(-ink[chosen], kind="stable")][:MANY]
+        if not len(chosen):
+            continue
+        order = chosen[np.argsort(high[chosen], kind="stable")]
+        total = np.cumsum(ink[order])
+        usual = high[order[int(np.searchsorted(total, total[-1] / 2))]]
+        lines = _lines(sizes[chosen, :4], usual)
+        score = sum(line[4] * (1 if line[4] > 2 else 0.3) for line in lines if line[3] - line[1] > 0.4 * usual) / (1 + 0.02 * (count - 1))
+        if score > 1.05 * most:
+            keep = np.zeros(count, bool)
+            keep[chosen] = True
+            best, most = (away, keep[parts], lines), score
     return best
+
+
+def _strongest(away):
+    """How far the letters are from the paper, even where they are a small part of a large page"""
+    few = max(1, min(away.size // 200, 60))
+    return float(np.partition(away, -few, axis=None)[-few])
 
 
 def _cut(line, letters, longest=LONG):
@@ -188,26 +202,41 @@ def _cut(line, letters, longest=LONG):
             continue
         empty = np.flatnonzero(~used[start:end])
         gaps = [gap for gap in np.split(empty, np.flatnonzero(np.diff(empty) > 1) + 1)
-                if len(gap) and gap[0] > tall and end - start - gap[-1] > tall]
+                if len(gap) and min(gap[0], end - start - gap[-1]) > (1 if longest == LONG else 0.4) * tall]
         if gaps:
             widest = max(gaps, key=lambda gap: (len(gap), -abs((gap[0] + gap[-1]) - (end - start))))
             waiting += [(start, start + widest[0]), (start + widest[-1] + 1, end)]
+        elif longest < LONG:            # joined letters stay whole
+            pieces.append((left + start, left + end))
         else:
             middle = start + (end - start) // 2
             waiting += [(start, middle), (middle, end)]
-    return sorted((piece for piece in pieces if piece[1] - piece[0] > 0.6 * tall), key=lambda piece: piece[0] - piece[1])
+    pieces.sort(key=lambda piece: piece[0] - piece[1])
+    return [piece for piece in pieces if piece[1] - piece[0] > 0.6 * tall] or pieces[:1]
 
 
-def words(picture):
+def words(picture, inside=False):
     """(pictures of about a word each, whether they are slices of a photo)"""
     shrink = min(1, LARGEST / max(picture.size))
     if shrink < 1:
         picture = picture.resize([max(1, round(length * shrink)) for length in picture.size], Image.Resampling.BOX)
-    colours = np.asarray(picture)
-    light = cv2.cvtColor(colours, cv2.COLOR_RGB2LAB)[..., 0].astype(np.float32)
-    if np.ptp(light) < 20:
+    given = picture
+    if max(picture.size) < 500:           # small letters have too few points to be told from specks
+        picture = picture.resize([length * 3 for length in picture.size], Image.Resampling.BICUBIC)
+    shades = cv2.cvtColor(np.asarray(picture), cv2.COLOR_RGB2LAB).astype(np.float32)
+    light = shades[..., 0]
+    if np.ptp(shades, axis=(0, 1)).max() < 20:
         raise Unsuitable("there is no lettering to be seen in the picture", "use a picture with letters that stand out")
-    found = _letters(light)
+    if not inside:
+        button = _button(shades)
+        if button:
+            try:
+                pieces, photo = words(picture.crop(button), True)
+            except Unsuitable:                  # a bar with nothing in it
+                photo = True
+            if not photo:
+                return pieces, False
+    found = _letters(shades, light)
     if found:
         away, letters, lines = found
         tall = max(3, int(np.median([line[3] - line[1] for line in lines])) // 8)
@@ -216,17 +245,40 @@ def words(picture):
         if rest.size and (rest > 15).mean() > BUSY:
             found = None
     if not found:
-        return _slices(picture), True
+        return _slices(given), True
+    lines.sort(key=lambda line: -(line[3] - line[1]) * min(line[2] - line[0], 8 * (line[3] - line[1])))
+    headline = lines[0][3] - lines[0][1]
+    strongest = _strongest(away)
     pieces, halves = [], []
-    for line in sorted(lines, key=lambda line: -(line[3] - line[1]) * min(line[2] - line[0], 8 * (line[3] - line[1]))):
+    for line in lines:
+        if line[3] - line[1] < 0.55 * headline:             # small print is often in another font
+            continue
         whole = _cut(line, letters)
         smaller = _cut(line, letters, 1.8) if len(whole) == 1 else []
         for left, right in whole + (smaller if len(smaller) > 1 else []):
             part = away[line[1]:line[3], left:right]
-            strong = part[part > 0.3 * np.percentile(away, 99.5)]
+            strong = part[part > 0.3 * strongest]
             part = 255 - np.clip(part / (np.percentile(strong, 70) if strong.size else 255), 0, 1) * 255
             (pieces if (left, right) in whole else halves).append(Image.fromarray(np.pad(part, max(3, int(0.22 * part.shape[0])), constant_values=255).astype(np.uint8)).convert("RGB"))
     return (pieces + halves)[:PIECES], False            # parts of a word are a second look at it
+
+
+def _button(shades):
+    """The inside of a filled box that holds the lettering, as (left, top, right, bottom). Or None."""
+    paper = np.median(np.concatenate([shades[0], shades[-1], shades[:, 0], shades[:, -1]]), axis=0)
+    apart = (np.sqrt(((shades - paper) ** 2).sum(axis=2)) > 20).astype(np.uint8)
+    count, parts, sizes, _ = cv2.connectedComponentsWithStats(apart, connectivity=8)
+    if count < 2:
+        return None
+    largest = 1 + int(sizes[1:, 4].argmax())
+    left, top, width, height, ink = sizes[largest]
+    if ink < 0.5 * width * height or min(width, height) < 20 or not 0.02 < width * height / apart.size < 0.98:
+        return None
+    box = parts[top:top + height, left:left + width] == largest
+    if np.concatenate([box[1], box[-2], box[:, 1], box[:, -2]]).mean() < 0.8:       # a fat letter, and not a box
+        return None
+    edge = max(2, min(width, height) // 12)
+    return int(left + edge), int(top + edge), int(left + width - edge), int(top + height - edge)
 
 
 def _slices(picture):
@@ -241,9 +293,11 @@ def _slices(picture):
 
 
 def ask(pieces):
-    """How well each family fits all of the pieces, from 0 to 1"""
+    """How well each family fits all of the pieces, from 0 to 1, and how well fonts do that draw no Latin letters.
+
+    Those draw blocks, bars or pictures, and the model names them when it sees no letters at all."""
     model = _model()
-    total = np.zeros(len(model["families"]))
+    total, nothing = np.zeros(len(model["families"])), 0.0
     for piece in pieces:
         scale = SIDE / max(piece.size)
         size = [max(1, int(length * scale)) for length in piece.size]
@@ -255,8 +309,9 @@ def ask(pieces):
         chances /= chances.sum()
         known = model["classes"] >= 0
         total += np.log(np.bincount(model["classes"][known], chances[known], len(total)) + 1e-4)
+        nothing += np.log(chances[model["classes"] == -2].sum() + 1e-4)
     fits = np.exp(total / len(pieces))
-    return fits / max(1, fits.sum())
+    return fits / max(1, fits.sum()), float(np.exp(nothing / len(pieces)))
 
 
 def invoke(params):
@@ -264,10 +319,9 @@ def invoke(params):
         raise LookupError(f"font-classify does not implement {params['capability']}")
     settings = params.get("settings") or {}
     pieces, photo = words(open_picture(params["inputs"]["image"]["path"]))
-    fits = ask(pieces)
+    fits, nothing = ask(pieces)
     families = _model()["families"]
-    likeliest = families[int(fits.argmax())][0]
-    if likeliest.startswith(NO_LETTERS) or photo and likeliest == "Zilla Slab Highlight":       # dark bars with letters in them
+    if nothing > fits.max() or photo and families[int(fits.argmax())][0] == "Zilla Slab Highlight":       # letters in dark bars
         raise Unsuitable("no lettering could be read in the picture", "cut the picture to a few large words in one font")
     fonts = [{"font": families[n][0], "kind": families[n][1], "score": round(float(fits[n]), 2),
               "link": "https://fonts.google.com/specimen/" + quote_plus(families[n][0])}
@@ -276,8 +330,13 @@ def invoke(params):
     with open(path, "w", encoding="utf-8", newline="\n") as handle:
         json.dump({"fonts": fonts}, handle, ensure_ascii=False, indent=2)
     props = {"font": fonts[0]["font"], "score": fonts[0]["score"]}
+    warnings = []
     if fits.max() < 0.1:
-        props["warnings"] = ["No font fits clearly. These are the nearest ones. Cut the picture to a few large words in one font."]
+        warnings.append("No font fits clearly. Compare these with the picture, or cut it to a few large words in one font.")
+    if photo:
+        warnings.append("The background is busy, so the whole picture was used. Without lettering in it, these names mean nothing.")
+    if warnings:
+        props["warnings"] = warnings
     return {"outputs": {"fonts": {"path": path, "format": "json", "props": props}}}
 
 
