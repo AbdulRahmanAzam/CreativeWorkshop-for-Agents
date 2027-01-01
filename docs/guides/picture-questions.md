@@ -32,3 +32,5 @@ agreed with what people had answered.
 - **Small print can be misread,** even with `fine`. To copy all the text of a page, use `image.analyze.text`.
 - **It cannot read QR codes or barcodes.**
 - Ask in your own language. Most answers come back in it, some in English.
+
+Of an animated picture, only its first frame is used. A separate poster in an animated PNG is skipped.

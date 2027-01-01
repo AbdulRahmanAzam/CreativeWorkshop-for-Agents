@@ -60,12 +60,23 @@ def _to_8bit(picture):
     return Image.fromarray(np.rint(np.clip(values / most, 0, 1) * 255).astype(np.uint8))
 
 
+def _low_halves(opened, path):
+    """The lower 8 of the 16 bits of each colour, which Pillow leaves out, where one colour means see-through. Or None."""
+    if "transparency" not in opened.info or [tile[3] for tile in opened.tile] not in (["RGB;16B"], [("RGB;16B",)]):
+        return None
+    with Image.open(path) as again:
+        again.tile = [(*tile[:3], "RGB;16L") for tile in again.tile]        # read each pair of bytes the other way round
+        again.load()
+        return ImageOps.exif_transpose(again)
+
+
 def open_picture(path):
     """The picture upright, in sRGB, and on white where it is transparent, or on grey when white would hide a part of it."""
     try:
         with Image.open(path) as opened:
-            if getattr(opened, "n_frames", 1) > 1:
-                opened.seek(0)
+            if getattr(opened, "n_frames", 1) > 1:          # the first picture that moves, not a poster in front of it
+                opened.seek(1 if getattr(opened, "default_image", False) else 0)
+            low = _low_halves(opened, path)
             opened.load()
             picture = ImageOps.exif_transpose(opened)
     except Image.DecompressionBombError:
@@ -75,6 +86,10 @@ def open_picture(path):
     if picture.mode.startswith("I") and "transparency" in picture.info:
         # Compare before RGBA conversion clips different deep greys to the same value.
         opaque = np.asarray(picture) != picture.info["transparency"]
+        cover = Image.fromarray(opaque.astype(np.uint8) * 255)
+    elif low is not None:
+        key = np.array(picture.info["transparency"])
+        opaque = ((np.asarray(picture) != key >> 8) | (np.asarray(low) != key & 255)).any(axis=2)
         cover = Image.fromarray(opaque.astype(np.uint8) * 255)
     else:
         cover = picture.convert("RGBA").getchannel("A") if picture.has_transparency_data else None
