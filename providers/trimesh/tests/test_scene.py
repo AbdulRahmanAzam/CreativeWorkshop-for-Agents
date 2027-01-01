@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 import numpy as np
-from PIL import Image, ImageCms, ImageFilter
+from PIL import Image, ImageCms, ImageFilter, ImageOps
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SOURCE = os.path.join(os.path.dirname(HERE), "src")
@@ -227,6 +227,24 @@ class Scene(unittest.TestCase):
         self.assertEqual(shown.size, (960, 630))
         wrong = np.asarray(shown.convert("RGB").resize(SIZE)).astype(int) - np.asarray(self.photo)
         self.assertLess(np.abs(wrong).mean(), 6)
+
+    def test_uncompressed_tiffs_are_turned_too(self):
+        flat = grey(np.add.outer(np.arange(54), np.arange(90)) / 255)
+        for turn in range(1, 9):
+            noted = flat.copy()
+            noted.getexif()[274] = turn
+            upright = np.asarray(ImageOps.exif_transpose(noted))
+            self.assertEqual(upright.shape, (90, 54) if turn > 4 else (54, 90))
+            for how in ("raw", "tiff_lzw"):
+                path = self.save(flat, "scan.tif", compression=how, tiffinfo={274: turn})
+                np.testing.assert_array_equal(scene._levels(path)[0], upright)
+                np.testing.assert_array_equal(np.asarray(scene._photo(path)[0])[..., 0], upright)
+
+    def test_a_poster_before_an_animation_is_not_used(self):
+        moving = [Image.new("RGBA", (9, 9), colour) for colour in ("red", "blue")]
+        path = self.save(Image.new("RGBA", (9, 9), (0, 0, 0, 0)), "poster.png", save_all=True, default_image=True, append_images=moving)
+        picture, cover = scene._photo(path)
+        self.assertEqual((picture.getpixel((4, 4)), cover), ((255, 0, 0), None))
 
     def test_detail_view_and_limit(self):
         near = grey(nearness(self.away))

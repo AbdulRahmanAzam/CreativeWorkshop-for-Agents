@@ -26,9 +26,9 @@ class Unsuitable(ValueError):
 
 def _upright(path, what):
     try:
-        with Image.open(path) as picture:
-            if getattr(picture, "n_frames", 1) > 1:
-                picture.seek(0)
+        with open(path, "rb") as handle, Image.open(handle) as picture:     # by its path, a raw TIFF would not be turned
+            if getattr(picture, "n_frames", 1) > 1:             # the first picture that moves, not a poster in front of it
+                picture.seek(1 if getattr(picture, "default_image", False) else 0)
             picture.load()
             return ImageOps.exif_transpose(picture)
     except Image.DecompressionBombError:
