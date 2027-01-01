@@ -918,6 +918,23 @@ class TestPiexifAdapter(unittest.TestCase):
         tags = adapter._read_metadata(str(path))["tags"]
         self.assertEqual((tags["title"], tags["artist"]), (["Don\u2019t stop"], ["Zo\xe9"]))
 
+    def test_mp4_comment_and_description_are_independent(self):
+        path = Path(self.tmp.name, "two.m4a")
+        with av.open(str(path), "w") as file:
+            audio = file.add_stream("aac", rate=48000)
+            file.metadata.update(comment="Cafe", description="Good")
+            frame = av.AudioFrame(format="s16", layout="mono", samples=4096)
+            frame.planes[0].update(bytes(frame.planes[0].buffer_size))
+            frame.sample_rate = 48000
+            for part in (frame, None):
+                file.mux(audio.encode(part))
+        path.write_bytes(path.read_bytes().replace(b"Cafe", b"Caf\xe9"))
+        tags = adapter._read_metadata(str(path))["tags"]
+        self.assertEqual(tags["description"], ["Good"])
+        self.assertEqual(tags.get("comment"), ["Café"])
+        self.assertEqual(adapter._with_old_tags({"description": ["Good"]}, {"comment": "Old"}, {}, vorbis=True),
+                         {"description": ["Good"]})
+
     def test_old_tags_fill_in_for_what_is_missing_or_damaged_only(self):
         fix = adapter._with_old_tags
         self.assertEqual(fix({"title": ["Good"]}, {"title": "Old"}, {}), {"title": ["Good"]})

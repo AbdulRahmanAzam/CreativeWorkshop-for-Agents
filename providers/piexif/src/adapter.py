@@ -48,7 +48,7 @@ def _json_safe(val):
 
 # What FFmpeg calls a tag, and what Mutagen calls it
 _TAG_NAMES = {"title": ("TIT2",), "artist": ("TPE1",), "album": ("TALB",), "genre": ("TCON",),
-              "album_artist": ("albumartist",), "comment": ("description",), "track": ("tracknumber",), "disc": ("discnumber",)}
+              "album_artist": ("albumartist",), "track": ("tracknumber",), "disc": ("discnumber",)}
 
 
 def _tag_text(text):
@@ -71,12 +71,13 @@ def _damaged(value):
     return isinstance(value, str) and any(letter == "\ufffd" or "\x80" <= letter <= "\x9f" for letter in value)
 
 
-def _with_old_tags(found, in_file, in_sound):
+def _with_old_tags(found, in_file, in_sound, *, vorbis=False):
     """Mutagen's tags, with those that are not UTF-8 put right. It leaves them out of an MP4 and damages them elsewhere."""
     names = {name.lower(): name for name in found}
     for key, text in {**in_sound, **in_file}.items():
-        name = next((names[other.lower()] for other in (key, *_TAG_NAMES.get(key.lower(), ())) if other.lower() in names),
-                    None)
+        # A Vorbis comment may be exposed as description. MP4 has separate fields for both.
+        aliases = ("description",) if vorbis and key.lower() == "comment" else _TAG_NAMES.get(key.lower(), ())
+        name = next((names[other.lower()] for other in (key, *aliases) if other.lower() in names), None)
         if name is None:
             if key in in_file:
                 usual = _TAG_NAMES.get(key.lower(), (key,))[0] if key.lower() == "album_artist" else key
@@ -133,7 +134,8 @@ def _media_metadata(src, ext):
             props["sample_rate"] = tagged.info.sample_rate
     if tagged is not None and tagged.tags:
         # Keep existing tag keys without returning a second copy under different names.
-        props["tags"] = _with_old_tags({str(k): _json_safe(v) for k, v in tagged.tags.items()}, *old)
+        tags = {str(k): _json_safe(v) for k, v in tagged.tags.items()}
+        props["tags"] = _with_old_tags(tags, *old, vorbis=ext in ("flac", "ogg", "opus"))
     return props
 
 
