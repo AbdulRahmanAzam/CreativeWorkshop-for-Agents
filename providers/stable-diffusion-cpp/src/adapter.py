@@ -14,7 +14,7 @@ import unicodedata
 import zipfile
 
 import numpy as np
-from PIL import Image, ImageCms, ImageFilter, ImageMath, ImageOps, PngImagePlugin
+from PIL import Image, ImageChops, ImageCms, ImageFilter, ImageMath, ImageOps, PngImagePlugin
 
 NAME = "stable-diffusion-cpp"
 STEPS = {"quick": 2, "fine": 4}
@@ -371,9 +371,15 @@ def _blur(array, radius):
 
 def seamless(canvas, made, inner):
     """The new area, with the difference in light and color at the edge of the picture carried outwards, fading."""
-    given, drawn = (np.asarray(image, np.float32) for image in (canvas, made))
-    inside = np.zeros(given.shape[:2], np.float32)
+    inside = np.zeros((canvas.height, canvas.width), np.float32)
     inside[inner[1]:inner[3], inner[0]:inner[2]] = 1
+    return carried(canvas, made, inside)
+
+
+def carried(canvas, made, inside):
+    """What the model drew, with the difference in light and color where it should match the picture (inside is 1 there)
+    carried into the rest, fading with distance."""
+    given, drawn = (np.asarray(image, np.float32) for image in (canvas, made))
     difference, fill = (given - drawn) * inside[..., None], np.zeros_like(given)
     size = max(given.shape[:2]) / 1024                  # as far, in proportion, in a small frame as in a large one
     for radius in sorted({max(1, round(radius * size)) for radius in (128, 64, 32, 16, 8, 4, 2)}, reverse=True):     # far to near
@@ -435,7 +441,102 @@ def outpaint(inputs, settings, output_dir):
     return answer
 
 
-JOBS = {"image.generate.from-text": from_text, "image.generate.edit": edit, "image.generate.outpaint": outpaint}
+def open_mask(path, size):
+    """Where to fill: white or light in the mask, at the size of the picture."""
+    try:
+        with open(path, "rb") as handle, Image.open(handle) as opened:
+            opened.load()
+            mask = ImageOps.exif_transpose(opened)
+    except Image.DecompressionBombError:
+        raise Stop("input.unsuitable", "the mask has too many pixels", "make it as large as the picture") from None
+    except (OSError, SyntaxError, ValueError):
+        raise Stop("input.unsuitable", "the mask cannot be read as a picture", "save it as a black and white PNG") from None
+    if mask.mode.startswith("I") or mask.mode == "F":
+        mask = mask.point(lambda shade: shade * (255 / max(1, mask.getextrema()[1]))).convert("L")
+    if mask.has_transparency_data:                  # transparent parts count as black
+        mask = Image.composite(mask.convert("RGBA"), Image.new("RGBA", mask.size, "black"), mask.convert("RGBA").getchannel("A"))
+    mask = mask.convert("L")
+    if mask.size != size:
+        if abs(mask.width / mask.height - size[0] / size[1]) > 0.01 * size[0] / size[1]:
+            raise Stop("input.invalid", f"the mask is {mask.width} x {mask.height} pixels and the picture {size[0]} x {size[1]}",
+                       "make the mask with the same proportions as the picture, best at the same size")
+        mask = mask.resize(size, Image.Resampling.BILINEAR)
+    mask = mask.point(lambda shade: 255 * (shade >= 128))
+    if not mask.getbbox():
+        raise Stop("input.invalid", "the mask marks nothing", "paint the area to fill white, and the rest black")
+    if mask.getextrema()[0] == 255:
+        raise Stop("input.invalid", "the mask marks the whole picture", "leave some of it black, or make a new picture from a description")
+    return mask
+
+
+def _grown(mask, pixels):
+    """The mask, larger by about this many pixels on every side."""
+    while pixels > 0:
+        step = min(pixels, 12)
+        mask = mask.filter(ImageFilter.MaxFilter(2 * step + 1))
+        pixels -= step
+    return mask
+
+
+def around(box, size):
+    """The part of the picture the model gets: the area to fill with as much around it again, at least a square of 512
+    pixels where the picture has them, and not longer than 6:1."""
+    x0, y0, x1, y1 = box
+    wide, high = x1 - x0, y1 - y0
+    reach = max(wide, high, 512 - min(wide, high) // 2) * 0.75
+    x0, y0, x1, y1 = x0 - max(reach, (512 - wide) / 2), y0 - max(reach, (512 - high) / 2), x1 + max(reach, (512 - wide) / 2), y1 + max(reach, (512 - high) / 2)
+    for _ in range(2):                              # a part cut off at one edge is added at the other
+        x0, x1 = (0, min(size[0], x1 - x0)) if x0 < 0 else (max(0, x0 - (x1 - size[0])), size[0]) if x1 > size[0] else (x0, x1)
+        y0, y1 = (0, min(size[1], y1 - y0)) if y0 < 0 else (max(0, y0 - (y1 - size[1])), size[1]) if y1 > size[1] else (y0, y1)
+    x0, y0, x1, y1 = int(x0), int(y0), math.ceil(x1), math.ceil(y1)
+    if x1 - x0 > 6 * (y1 - y0):
+        y0, y1 = max(0, (y0 + y1) // 2 - (x1 - x0) // 12), min(size[1], (y0 + y1) // 2 + (x1 - x0) // 12 + 1)
+    if y1 - y0 > 6 * (x1 - x0):
+        x0, x1 = max(0, (x0 + x1) // 2 - (y1 - y0) // 12), min(size[0], (x0 + x1) // 2 + (y1 - y0) // 12 + 1)
+    return x0, y0, x1, y1
+
+
+def inpaint(inputs, settings, output_dir):
+    picture = open_picture(inputs["image"]["path"])
+    if max(picture.size) > 6 * min(picture.size):
+        raise Stop("input.unsuitable", "the picture is too long and narrow", "cut it into parts that are at most six times as long as they are wide")
+    if picture.width * picture.height > LARGEST:
+        raise Stop("input.unsuitable", "the picture has more than 40 million pixels", "make it smaller first")
+    mask = open_mask(inputs["mask"]["path"], picture.size)
+    margin = settings.get("margin", 8)
+    try:
+        wish = clean(str(settings.get("description", "")), "description", "say what the area should show")
+        text = f"Replace the gray area with {wish}, matching the light and style of the scene."
+    except Stop as error:
+        if error.code != "text.empty":          # no description: what was there goes, and the scene goes on
+            raise
+        text = "Replace the gray area with what would naturally be there, so that it matches the rest of the scene."
+    text += " Keep everything else exactly the same."
+    box = around(_grown(mask, margin).getbbox(), picture.size)
+    part = picture.crop(box)
+    # at most about a million pixels for the model, and at least 256 on the shorter side, on its grid
+    scale = max(min(1, math.sqrt(MOST / (part.width * part.height))), SHORTEST / min(part.size))
+    across, down = (max(GRID, round(side * scale / GRID) * GRID) for side in part.size)
+    if across * down > MOST:
+        across, down = (max(GRID, int(side * scale) // GRID * GRID) for side in part.size)
+    seen = part.resize((across, down), Image.Resampling.LANCZOS)
+    # the gray reaches a little past the mask and the margin, so that no trace of what was there is left for the model
+    hole = _grown(_grown(mask, margin).crop(box).resize((across, down), Image.Resampling.BILINEAR).point(lambda shade: 255 * (shade > 0)), 2)
+    canvas = Image.composite(Image.new("RGB", (across, down), GRAY), seen, hole)
+    made = picture_from(text, across, down, settings, output_dir, canvas)
+    keep = 1 - np.asarray(hole, np.float32) / 255
+    drawn = Image.fromarray(carried(seen, made, keep)).resize(part.size, Image.Resampling.LANCZOS)
+    # inside the mask all new; across the margin it fades into the picture; beyond it nothing changes
+    inner = _grown(mask, margin // 2)
+    blend = ImageChops.lighter(mask, inner.filter(ImageFilter.GaussianBlur(max(0.5, margin / 4))))
+    blend = ImageChops.multiply(blend, _grown(mask, margin))
+    result = picture.copy()
+    result.paste(drawn, box[:2], blend.crop(box))
+    return save(result, "compositeWithTrainedAlgorithmicMedia", output_dir)
+
+
+JOBS = {"image.generate.from-text": from_text, "image.generate.edit": edit, "image.generate.outpaint": outpaint,
+        "image.generate.inpaint": inpaint}
 
 
 def invoke(params):

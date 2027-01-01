@@ -127,6 +127,7 @@ EXTRA_FIXTURES = {      # when a second input needs more than any file of its ty
     "video.composite.twin-takes": {"second": os.path.join(ROOT, "conformance", "fixtures", "video", "twin-second.mp4")},
     "font.merge.combine": {"other": os.path.join(ROOT, "conformance", "fixtures", "font", "greek.ttf")},
     "3d.uv.unwrap": {"painting": os.path.join(ROOT, "conformance", "fixtures", "image", "codes.png")},
+    "image.generate.inpaint": {"mask": os.path.join(ROOT, "conformance", "fixtures", "image", "landscape-mask.png")},
     "image.composite.panorama": {"following": os.path.join(ROOT, "conformance", "fixtures", "image", "panorama-right.jpg")},
     "image.composite.long-screenshot": {"following": os.path.join(ROOT, "conformance", "fixtures", "image", "scroll-next.png")},
     "animation.sprite.unpack": {"atlas": os.path.join(ROOT, "conformance", "fixtures", "data", "sprites.json")},

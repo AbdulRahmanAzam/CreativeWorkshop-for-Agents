@@ -1,4 +1,4 @@
-"""Tests for image.generate.from-text, image.generate.edit and image.generate.outpaint: what the program is asked, what comes back, and one real picture."""
+"""Tests for image.generate.from-text, image.generate.edit, image.generate.outpaint and image.generate.inpaint: what the program is asked, what comes back, and one real picture."""
 import json
 import os
 import struct
@@ -527,6 +527,134 @@ class Extending(WithStandIn):
         self.assertEqual([run["text"] for run in self.runs], [adapter.TRIES[0]] * 2)
 
 
+def colorful(size):
+    """A picture in which no pixel is the plain gray of the frame."""
+    columns, rows = np.meshgrid(np.arange(size[0]), np.arange(size[1]))
+    shade = scene(columns, rows)
+    return Image.fromarray(np.stack([shade, shade * 0.5 + 60, 230 - shade * 0.7], -1).clip(0, 255).astype(np.uint8))
+
+
+def filled(color, lighter=0):
+    """A model that paints the gray area one color, and may draw the rest a little lighter."""
+    def paint(picture, _):
+        pixels = np.asarray(picture).astype(np.int16)
+        gray = np.all(pixels == 128, axis=-1)
+        pixels = np.clip(pixels + lighter, 0, 255)
+        pixels[gray] = color
+        return Image.fromarray(pixels.astype(np.uint8))
+    return paint
+
+
+class Inpainting(WithStandIn):
+    def fill(self, picture, mask, **settings):
+        paths = []
+        for name, image in (("given.png", picture), ("mask.png", mask)):
+            paths.append(os.path.join(self.dir, name))
+            image.save(paths[-1])
+        made = adapter.invoke({"capability": "image.generate.inpaint@1", "inputs": {"image": {"path": paths[0]}, "mask": {"path": paths[1]}},
+                               "settings": settings, "output_dir": self.dir})["outputs"]["image"]
+        with Image.open(made["path"]) as result:
+            self.assertEqual((made["props"]["width"], made["props"]["height"]), result.size)
+            self.assertIn("digitalsourcetype/compositeWithTrainedAlgorithmicMedia", result.info["XML:com.adobe.xmp"])
+            return result.convert("RGB")
+
+    @staticmethod
+    def ellipse(size, box, fill=255):
+        mask = Image.new("L", size, 0)
+        ImageDraw.Draw(mask).ellipse(box, fill=fill)
+        return mask
+
+    def changed(self, before, after):
+        return np.any(np.asarray(before, np.int16) != np.asarray(after, np.int16), axis=-1)
+
+    def test_only_the_area_and_its_margin_change(self):
+        self.painter = filled((250, 240, 10))
+        given, mask = colorful((480, 320)), self.ellipse((480, 320), (180, 110, 300, 220))
+        for margin in (0, 8, 30):
+            self.runs = []
+            result = self.fill(given, mask, margin=margin)
+            reach = np.asarray(adapter._grown(mask, margin)) > 0
+            self.assertFalse(np.any(self.changed(given, result) & ~reach), margin)
+            inside = np.asarray(result)[np.asarray(mask) > 0]
+            self.assertTrue(np.all(np.abs(inside.astype(np.int16) - (250, 240, 10)).max(axis=-1) <= 3), margin)
+        run = self.runs[0]
+        self.assertEqual((run["text"], run["--steps"], run["--seed"], run["-r"]),
+                         ("Replace the gray area with what would naturally be there, so that it matches the rest of the scene. "
+                          "Keep everything else exactly the same.", "2", "0", "given.png"))
+
+    def test_the_model_sees_the_area_gray_with_enough_around_it(self):
+        self.painter = filled((0, 200, 0))
+        given = colorful((3000, 2000))
+        mask = self.ellipse(given.size, (2000, 1500, 2100, 1580))
+        result = self.fill(given, mask, description="a green (bush)", quality="fine", seed=9)
+        run = self.runs[0]
+        sides = int(run["-W"]), int(run["-H"])
+        self.assertTrue(sides[0] * sides[1] <= 1024 * 1024 and not sides[0] % 16 and not sides[1] % 16, sides)
+        self.assertTrue(512 <= min(sides) and max(sides) < 1000, "a small area is drawn at full detail, with room around it")
+        self.assertEqual((run["--steps"], run["--seed"]), ("4", "9"))
+        self.assertTrue(run["text"].startswith(r"Replace the gray area with a green \(bush\), matching"), run["text"])
+        gray = np.all(np.asarray(self.given) == 128, axis=-1)
+        self.assertTrue(0.01 < gray.mean() < 0.2, gray.mean())
+        self.assertFalse(np.any(self.changed(given, result) & ~(np.asarray(adapter._grown(mask, 8)) > 0)))
+        self.assertEqual(result.getpixel((2050, 1540)), (0, 200, 0))
+
+    def test_the_light_is_matched_at_the_edge_of_the_area(self):
+        given = Image.new("RGB", (400, 300), (90, 120, 160))
+        ImageDraw.Draw(given).line((0, 0, 400, 300), fill=(40, 60, 80), width=5)          # not one color
+        mask = self.ellipse(given.size, (150, 100, 250, 200))
+        self.painter = filled((130, 160, 200), lighter=40)        # the model drew all of it lighter, the area too
+        result = self.fill(given, mask, margin=0)
+        self.assertLessEqual(max(abs(a - b) for a, b in zip(result.getpixel((200, 150)), (90, 120, 160))), 6)
+
+    def test_masks_of_any_kind(self):
+        self.painter = filled((250, 240, 10))
+        given = colorful((480, 320))
+        half = self.ellipse((240, 160), (90, 55, 150, 110))
+        transparent = Image.new("RGBA", (480, 320), (255, 255, 255, 0))
+        ImageDraw.Draw(transparent).ellipse((180, 110, 300, 220), fill=(255, 255, 255, 255))
+        deep = Image.fromarray((np.asarray(self.ellipse((480, 320), (180, 110, 300, 220))).astype(np.uint16) * 257)).convert("I;16")
+        soft = self.ellipse((480, 320), (180, 110, 300, 220), fill=200).convert("RGB")
+        for mask, where in ((half, (240, 165)), (transparent, (240, 165)), (deep, (240, 165)), (soft, (240, 165)),
+                            (self.ellipse((480, 320), (-40, -40, 60, 60)), (5, 5))):
+            result = self.fill(given, mask, margin=0)
+            self.assertEqual(result.getpixel(where), (250, 240, 10), mask.mode)
+            self.assertEqual(result.getpixel((100, 280)), given.getpixel((100, 280)), mask.mode)
+            self.assertEqual(result.getpixel((470, 310)), given.getpixel((470, 310)))
+
+    def test_pictures_at_the_edges_of_what_works(self):
+        self.painter = filled((250, 240, 10))
+        for size, box in (((40, 30), (10, 8, 30, 22)), ((1200, 200), (0, 0, 100, 200)), ((300, 1800), (100, 1700, 300, 1800))):
+            given = colorful(size)
+            result = self.fill(given, self.ellipse(size, box), margin=4)
+            self.assertEqual(result.size, size)
+            sides = int(self.runs[-1]["-W"]), int(self.runs[-1]["-H"])
+            self.assertTrue(min(sides) >= 256 and sides[0] * sides[1] <= 1024 * 1024 and max(sides) <= 6 * min(sides) + 16, sides)
+
+    def test_what_cannot_work(self):
+        given = colorful((480, 320))
+        for picture, mask, settings, reason in (
+                (given, Image.new("L", (480, 320), 0), {}, "marks nothing"),
+                (given, Image.new("L", (480, 320), 255), {}, "whole picture"),
+                (given, Image.new("L", (480, 480), 255), {}, "the mask is 480 x 480"),
+                (given, Image.new("L", (480, 320), 100), {}, "marks nothing"),
+                (colorful((1400, 200)), self.ellipse((1400, 200), (0, 0, 50, 50)), {}, "too long and narrow"),
+                (given, self.ellipse((480, 320), (10, 10, 50, 50)), {"description": "x" * 4001}, "at most 4000")):
+            with self.assertRaises(adapter.Stop) as caught:
+                self.fill(picture, mask, **settings)
+            self.assertIn(reason, str(caught.exception))
+        with open(os.path.join(self.dir, "mask.png"), "wb") as broken:
+            broken.write(b"not a picture")
+        given.save(os.path.join(self.dir, "given.png"))
+        with self.assertRaises(adapter.Stop) as caught:
+            adapter.invoke({"capability": "image.generate.inpaint@1", "inputs": {"image": {"path": os.path.join(self.dir, "given.png")},
+                            "mask": {"path": os.path.join(self.dir, "mask.png")}}, "settings": {}, "output_dir": self.dir})
+        self.assertIn("mask cannot be read", str(caught.exception))
+        self.assertEqual(self.runs, [])
+        self.painter = filled((250, 240, 10))
+        self.fill(given, self.ellipse((480, 320), (10, 10, 50, 50)), description="\u200b ")          # seen as no description
+        self.assertTrue(self.runs[0]["text"].startswith("Replace the gray area with what would naturally be there"))
+
+
 class TheProgram(WithFolder):
     def setUp(self):
         super().setUp()
@@ -619,7 +747,8 @@ class Protocol(WithFolder):
             {"id": 1, "method": "describe"}, {"id": 2, "method": "invoke", "params": job},
             {"id": 3, "method": "invoke", "params": {**job, "capability": "image.generate.dance@1"}},
             {"id": 4, "method": "dance"}, {"id": 5, "method": "shutdown"})
-        self.assertEqual(about["result"]["bindings"], ["image.generate.from-text@1", "image.generate.edit@1", "image.generate.outpaint@1"])
+        self.assertEqual(about["result"]["bindings"], ["image.generate.from-text@1", "image.generate.edit@1", "image.generate.outpaint@1",
+                                                     "image.generate.inpaint@1"])
         self.assertEqual(empty["error"]["data"]["code"], "text.empty")
         self.assertIn("does not implement", other["error"]["message"])
         self.assertIn("dance", unknown["error"]["message"])
