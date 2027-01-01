@@ -12,7 +12,7 @@ The first run downloads about 5.2 GB, the same files as for
 | Setting | Default | What it changes |
 | --- | --- | --- |
 | `instruction` | `Draw it as a watercolor painting` | What should change. |
-| `longest` | 768 | The longer side of the result in pixels, from 256 to 1536. A picture is never made larger than it is. |
+| `longest` | 768 | The longer side of the result in pixels, from 256 to 1536. A picture is never made larger than it is, and a result has at most about a million pixels, such as 1024 × 1024 or 1248 × 832. |
 | `quality` | `quick` | `fine` takes about twice as long and gets more details right. |
 | `seed` | 0 | Another number gives another version of the same change. |
 

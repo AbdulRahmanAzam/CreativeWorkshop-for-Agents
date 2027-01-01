@@ -2,6 +2,7 @@
 import ctypes
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -12,14 +13,16 @@ import time
 import unicodedata
 import zipfile
 
-from PIL import Image, ImageCms, ImageOps, PngImagePlugin
+from PIL import Image, ImageCms, ImageMath, ImageOps, PngImagePlugin
 
 NAME = "stable-diffusion-cpp"
 STEPS = {"quick": 2, "fine": 4}
 LONGEST = 4000
 SHORTEST = 256
+MOST = 1024 * 1024  # pixels; the program would shrink a larger picture by itself, and not evenly
 GRID = 16           # the model only makes sides that are a multiple of this
 # The sign for "made by AI" or "edited with AI" that picture programs and websites read.
+PngImagePlugin.MAX_TEXT_CHUNK = PngImagePlugin.MAX_TEXT_MEMORY = 1 << 26      # some programs store long notes in a picture
 MARK = ('<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
               '<rdf:Description rdf:about="" xmlns:Iptc4xmpExt="http://iptc.org/std/Iptc4xmpExt/2008-02-29/" '
               'Iptc4xmpExt:DigitalSourceType="http://cv.iptc.org/newscodes/digitalsourcetype/%s"/>'
@@ -144,8 +147,8 @@ def open_picture(path):
     """The picture upright, in sRGB and on white where it is transparent."""
     try:
         with open(path, "rb") as handle, Image.open(handle) as opened:
-            if getattr(opened, "is_animated", False) and opened.format in ("GIF", "PNG", "WEBP"):
-                raise Stop("input.unsuitable", "the picture moves, and only a still one can be changed", "save one frame of it as a picture")
+            if getattr(opened, "is_animated", False) and opened.format in ("AVIF", "GIF", "PNG", "TIFF", "WEBP"):
+                raise Stop("input.unsuitable", "the file holds several pictures, and only one can be changed", "save one frame or page of it as a picture")
             opened.load()
             picture = ImageOps.exif_transpose(opened)
     except Image.DecompressionBombError:
@@ -153,14 +156,23 @@ def open_picture(path):
     except (OSError, SyntaxError, ValueError):
         raise Stop("input.unsuitable", "the file cannot be read as a picture", "check that it opens in a picture viewer") from None
     profile = picture.info.get("icc_profile")
-    cover = picture.convert("RGBA").getchannel("A") if picture.has_transparency_data else None
-    if picture.mode.startswith("I"):            # 16 bits for each shade of gray
-        picture = picture.convert("I").point(lambda shade: shade * (1 / 257)).convert("L")
+    deep = picture.mode.startswith("I")         # 16 bits for each shade of gray
+    if deep:
+        picture = picture.convert("I")
+    clear = picture.info.get("transparency")
+    if deep and isinstance(clear, int):
+        cover = ImageMath.lambda_eval(lambda of: of["convert"]((of["picture"] != clear) * 255, "L"), picture=picture)
+    else:
+        cover = picture.convert("RGBA").getchannel("A") if picture.has_transparency_data else None
+    if deep:
+        if picture.getextrema()[1] > 65535:
+            raise Stop("input.unsuitable", "the picture has more than 16 bits for each shade", "save it as an ordinary PNG or JPEG")
+        picture = picture.point(lambda shade: shade * (1 / 257)).convert("L")
     elif picture.mode == "F":
         raise Stop("input.unsuitable", "the picture stores its shades as fractions", "save it as an ordinary PNG or JPEG")
     if profile:
         try:
-            plain = picture if picture.mode in ("RGB", "CMYK", "L") else picture.convert("RGB")
+            plain = picture if picture.mode in ("RGB", "CMYK", "L") else picture.convert("L" if picture.mode in ("LA", "La", "1") else "RGB")
             picture = ImageCms.profileToProfile(plain, ImageCms.ImageCmsProfile(io.BytesIO(profile)), ImageCms.createProfile("sRGB"), outputMode="RGB")
         except (ImageCms.PyCMSError, OSError, ValueError):
             pass                                # a damaged profile, or one for another kind of picture
@@ -266,9 +278,13 @@ def edit(inputs, settings, output_dir):
     if max(picture.size) > 6 * min(picture.size):
         raise Stop("input.unsuitable", "the picture is too long and narrow", "cut it into parts that are at most six times as long as they are wide")
     smaller = min(1, longest / max(picture.size))
-    size = [max(1, round(side * smaller)) for side in picture.size]
-    larger = max(1, SHORTEST / min(size))           # the model sees little in a tiny picture
-    inner = [round(side * larger) for side in size]
+    while True:
+        size = [max(1, round(side * smaller)) for side in picture.size]
+        larger = max(1, SHORTEST / min(size))       # the model sees little in a tiny picture
+        inner = [round(side * larger) for side in size]
+        if math.prod(-(-side // GRID) * GRID for side in inner) <= MOST:
+            break
+        smaller *= 0.995
     given = on_grid(picture.resize(inner, Image.Resampling.LANCZOS))
     image = picture_from(text, *given.size, settings, output_dir, given).crop((0, 0, *inner))
     return save(image if inner == size else image.resize(size, Image.Resampling.LANCZOS), "compositeWithTrainedAlgorithmicMedia", output_dir)

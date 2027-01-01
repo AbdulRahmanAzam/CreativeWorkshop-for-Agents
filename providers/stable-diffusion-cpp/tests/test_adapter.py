@@ -1,6 +1,7 @@
 """Tests for image.generate.from-text and image.generate.edit: what the program is asked, what comes back, and one real picture."""
 import json
 import os
+import struct
 import subprocess
 import sys
 import tempfile
@@ -10,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from unittest import mock
 
-from PIL import Image, ImageCms
+from PIL import Image, ImageCms, PngImagePlugin
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SOURCE = os.path.join(os.path.dirname(HERE), "src")
@@ -18,6 +19,23 @@ sys.path.insert(0, SOURCE)
 import adapter  # noqa: E402
 
 EXE = "sd-cli.exe" if os.name == "nt" else "sd-cli"
+
+
+def gray_profile(gamma):
+    """A small color profile for gray pictures, whose shades have this gamma."""
+    curve = b"curv" + bytes(4) + struct.pack(">IH", 1, round(gamma * 256)) + bytes(2)
+    white = b"XYZ " + bytes(4) + struct.pack(">3i", 63190, 65536, 54061)
+    text = b"desc" + bytes(4) + struct.pack(">I", 5) + b"gray\0" + bytes(78) + bytes(1)
+    parts, table, place = b"", struct.pack(">I", 3), 128 + 4 + 36
+    for name, part in ((b"desc", text), (b"wtpt", white), (b"kTRC", curve)):
+        part += bytes(-len(part) % 4)
+        table += name + struct.pack(">II", place + len(parts), len(part))
+        parts += part
+    head = bytearray(128)
+    head[0:4] = struct.pack(">I", place + len(parts))
+    head[8:12], head[12:16], head[16:20], head[20:24], head[36:40] = bytes([2, 32, 0, 0]), b"mntr", b"GRAY", b"XYZ ", b"acsp"
+    head[68:80] = struct.pack(">3i", 63190, 65536, 54061)
+    return bytes(head) + table + parts
 
 
 class WithFolder(unittest.TestCase):
@@ -66,7 +84,7 @@ class WithStandIn(WithFolder):
             if "-r" in asked:           # it gives the picture back as it came
                 with Image.open(os.path.join(options["cwd"], asked["-r"])) as given:
                     self.assertEqual((given.size, given.mode), (size, "RGB"))
-                    picture = given.copy()
+                    picture = self.given = given.copy()
             picture.save(os.path.join(options["cwd"], asked["-o"]), "PNG")
             return SimpleNamespace(returncode=int(answer == "half"), stdout=b"[I] done")
         code, said = answer if isinstance(answer, tuple) else (1, answer)
@@ -205,7 +223,7 @@ class Editing(WithStandIn):
             self.assertEqual(self.change(self.save(given)).tobytes(), given.tobytes())
 
     def test_sizes(self):
-        for size, longest, wanted in (((3000, 2000), 768, (768, 512)), ((2000, 3000), 1536, (1024, 1536)), ((300, 200), 768, (300, 200)),
+        for size, longest, wanted in (((3000, 2000), 768, (768, 512)), ((2000, 3000), 800, (533, 800)), ((300, 200), 768, (300, 200)),
                                       ((40, 30), 768, (40, 30)), ((1200, 200), 1536, (1200, 200)), ((1, 1), 768, (1, 1)), ((6000, 1000), 256, (256, 43))):
             path = self.save(Image.linear_gradient("L").resize(size) if max(size) > 1 else Image.new("RGB", size, "red"))
             self.answers = ["flat"] * 2 if size == (1, 1) else []
@@ -216,6 +234,44 @@ class Editing(WithStandIn):
             self.assertEqual(self.change(path, longest=longest).size, wanted)
             sides = int(self.runs[-1]["-W"]), int(self.runs[-1]["-H"])
             self.assertTrue(all(side % 16 == 0 and 256 <= side <= 1552 for side in sides), sides)
+
+    def test_the_program_never_has_to_shrink_the_picture(self):
+        for size in ((3000, 2000), (2000, 3000), (2000, 2000), (1030, 1020), (1024, 1024), (4000, 700)):
+            made = self.change(self.save(Image.linear_gradient("L").resize(size)), longest=1536)
+            self.assertLessEqual(self.given.width * self.given.height, 1024 * 1024)
+            self.assertAlmostEqual(made.width / made.height, size[0] / size[1], delta=0.01 * size[0] / size[1])
+            self.assertGreater(made.width * made.height, min(0.9 * 1024 * 1024, 1536 * 1536 * min(size) / max(size) * 0.9))
+
+    def test_the_rim_continues_the_picture(self):
+        given = Image.new("RGB", (301, 299), "red")
+        given.paste("blue", (0, 290, 301, 299))
+        self.change(self.save(given))
+        self.assertEqual(self.given.size, (304, 304))
+        self.assertEqual([self.given.getpixel(place) for place in ((303, 100), (100, 303), (303, 303))], [(255, 0, 0), (0, 0, 255), (0, 0, 255)])
+
+    def test_what_is_used_when_nothing_is_said(self):
+        adapter.invoke({"capability": "image.generate.edit@1", "inputs": {"image": {"path": self.save(Image.linear_gradient("L").resize((1600, 800)))}},
+                        "output_dir": self.dir})
+        run = self.runs[0]
+        self.assertEqual((run["text"], run["-W"], run["-H"], run["--steps"], run["--seed"]), ("Draw it as a watercolor painting", "768", "384", "2", "0"))
+
+    def test_gray_color_profiles_and_long_notes(self):
+        linear = gray_profile(1.0)
+        for mode in ("L", "LA"):
+            picture = Image.new(mode, (300, 300), 60 if mode == "L" else (60, 255))
+            picture.paste(200 if mode == "L" else (200, 255), (0, 0, 100, 300))
+            self.near(self.change(self.save(picture, icc_profile=linear)), (200, 200), (133, 133, 133), 2)
+        notes = PngImagePlugin.PngInfo()
+        notes.add_text("notes", "x" * 3_000_000, zip=True)
+        self.change(self.save(Image.linear_gradient("L"), pnginfo=notes))
+
+    def test_deep_gray_with_a_transparent_shade(self):
+        deep = Image.new("I;16", (300, 300), 20 * 257)
+        for left, shade in ((0, 20 * 257 + 1), (100, 90)):
+            deep.paste(Image.new("I;16", (100, 300), shade), (left, 0))
+        path = self.save(deep, transparency=20 * 257)
+        picture = self.change(path)
+        self.assertEqual([picture.getpixel((x, 150))[0] for x in (50, 150, 250)], [20, 0, 255])
 
     def test_pictures_are_opened_as_they_look(self):
         corner = Image.new("RGB", (400, 300), "blue")
@@ -241,7 +297,9 @@ class Editing(WithStandIn):
     def test_pictures_that_cannot_be_changed(self):
         frames = [Image.new("RGB", (300, 300), color) for color in ("red", "blue")]
         for path, reason in ((self.write("no picture"), "cannot be read"), (self.save(Image.new("RGBA", (300, 300))), "fully transparent"),
-                             (self.save(frames[0], "moves.gif", save_all=True, append_images=frames[1:]), "moves"),
+                             (self.save(frames[0], "moves.gif", save_all=True, append_images=frames[1:]), "several pictures"),
+                             (self.save(frames[0], "pages.tif", save_all=True, append_images=frames[1:]), "several pictures"),
+                             (self.save(Image.new("I", (300, 300), 70000), "deep.tif"), "more than 16 bits"),
                              (self.save(Image.new("RGB", (1801, 300)), "strip.png"), "long and narrow"),
                              (self.save(Image.new("F", (300, 300)), "fractions.tif"), "fractions")):
             with self.assertRaises(adapter.Stop) as caught:
