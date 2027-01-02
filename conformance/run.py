@@ -162,6 +162,8 @@ def png_size(path):
 
 def check(registry, pipeline, block, impl):
     """(passed, the line to print) for one implementation of one block."""
+    import time
+    began = time.monotonic()
     label = f"{impl.get('machine', 'recipe')} · {block['id']}"
     in_type = next(p["type"] for p in block["inputs"].values() if p.get("primary"))
     try:
@@ -183,7 +185,7 @@ def check(registry, pipeline, block, impl):
             if out["format"] == "png":
                 size = png_size(out["path"])
                 assert size == (out["props"]["width"], out["props"]["height"]), f"PNG is {size}, provider reported otherwise"
-        return True, f"  ✓ {label}"
+        return True, f"  ✓ {label} ({time.monotonic() - began:.0f} s)"
     except Exception as exc:
         return False, f"  ✗ {label}: {getattr(exc, 'error', {}).get('message', exc)}"
 
@@ -228,7 +230,7 @@ def main(argv=None):
                         help="utility ids such as image.filter.blur, or provider names such as pillow "
                              "(recipe for the recipes); all of them if none is given")
     parser.add_argument("--list", action="store_true", help="list the checks that would run, without running them")
-    parser.add_argument("--jobs", type=positive, default=1, help="how many checks to run at the same time")
+    parser.add_argument("--jobs", type=positive, default=2, help="how many checks to run at the same time")
     options = parser.parse_args(argv)
 
     system = compose(os.path.join(ROOT, "assembly", "default.yaml"))
