@@ -19,11 +19,20 @@ After that everything stays on your computer.
 | --- | --- | --- |
 | `change` | `more` | `more` gives another viewpoint, framing and arrangement. `little` keeps the framing and changes the details. |
 | `description` | | What may be different, such as `at sunset` or `in winter`. |
-| `longest` | 1024 | The longer side of the new picture in pixels. It comes out in the proportions of the given picture, with at most about a million pixels. |
+| `longest` | 1024 | The longer side of the new picture in pixels, also when the given picture is smaller. It comes out in the proportions of the given picture, with at most about a million pixels and at least 256 on the shorter side, so a long narrow picture can come out longer. Pictures more than six times as long as they are wide are refused. |
 | `quality` | `quick` | `fine` takes about twice as long and gets more details right. |
 | `seed` | 0 | Another number gives another variation. |
 
-RESULTS
+I tried it on four photos without people that I had not used while building it (a bedroom, vegetables, a phone, a road
+under a bridge) and on a simple flat drawing, each with two seeds of `more` and one of `little`, and twice with a
+description. With `more`, all four photos came out as new pictures of the same subject: the phone from another angle, the
+vegetables in another arrangement, the room and the road from another place. With `little`, they stayed close to the
+original. The drawing changed hardly at all, even with `more`: a picture with so little in it leaves the model little to
+vary. With the description `in winter`, it got snow, snowy trees and white mountains, and the bedroom `at night` became a
+dark room lit by its candle. Writing in a picture, such as the road signs, comes out garbled.
+
+On a laptop graphics chip (NVIDIA RTX 3050, 4 GB), a variation of 1024 pixels took 17 to 31 seconds; some took about 100
+seconds, at times when the computer was busy with other work. Without a graphics chip, count several minutes.
 
 ## Good to know
 

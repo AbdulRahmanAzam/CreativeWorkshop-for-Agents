@@ -551,18 +551,24 @@ def inpaint(inputs, settings, output_dir):
 
 # Asked only for a variation, the model keeps the layout of the picture it is given and makes a near copy; asked for
 # another viewpoint and framing, it makes a new picture of the same subject in the same look.
-CHANGES = {"more": "Make a different photo of the same subject: another viewpoint, another framing, another arrangement. "
+CHANGES = {"more": "Make a different picture of the same subject: another viewpoint, another framing, another arrangement. "
                    "Keep the same kind of place, style, light and colors.",
            "little": "Make a new variation of this picture: keep its subject, framing, style and colors, but change the details."}
+WISHED = {"more": "Make a different picture of the same subject: another viewpoint, another framing, another arrangement, "
+                  "and this change: {}. Keep the same kind of place and style.",
+          "little": "Make a new variation of this picture with this change: {}. Keep its subject, framing and style, and change the details."}
 
 
 def variation(inputs, settings, output_dir):
     picture = open_picture(inputs["image"]["path"])
     if max(picture.size) > 6 * min(picture.size):
         raise Stop("input.unsuitable", "the picture is too long and narrow", "cut it into parts that are at most six times as long as they are wide")
-    text = CHANGES[settings.get("change", "more")]
+    change = settings.get("change", "more")
+    text = CHANGES[change]
     try:
-        text += " It may differ in this: " + clean(str(settings.get("description", "")), "description", "say what may be different")
+        wish = clean(str(settings.get("description", "")), "description", "say what may be different").rstrip(".!;, ")
+        if any(sign.isalnum() for sign in wish):    # a wish such as at sunset: the light and colors are then free to change
+            text = WISHED[change].format(wish)
     except Stop as error:
         if error.code != "text.empty":          # no description: only the subject and look are given
             raise
@@ -571,8 +577,8 @@ def variation(inputs, settings, output_dir):
     scale = min(max(scale, SHORTEST / min(picture.size)), math.sqrt(MOST / (picture.width * picture.height)))
     size = [max(1, round(side * scale)) for side in picture.size]
     across, down = (max(GRID, round(side / GRID) * GRID) for side in size)
-    if across * down > MOST:
-        across, down = (max(GRID, side // GRID * GRID) for side in size)
+    while across * down > MOST:                 # rounding went over, or the sides were on the grid already, as 800 x 1312
+        across, down = (across - GRID, down) if across >= down else (across, down - GRID)
     reference = picture.resize((across, down), Image.Resampling.LANCZOS)
     made = picture_from(text, across, down, settings, output_dir, reference)
     return save(made if (across, down) == tuple(size) else made.resize(size, Image.Resampling.LANCZOS), "trainedAlgorithmicMedia", output_dir)

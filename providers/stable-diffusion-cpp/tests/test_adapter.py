@@ -742,27 +742,51 @@ class Varying(WithStandIn):
         self.painter = lambda picture, run: colorful(picture.size)          # a new picture, never one color
         for size, settings, whole in (((480, 320), {}, (1024, 683)), ((480, 320), {"longest": 256}, (384, 256)),
                                       ((1200, 200), {"longest": 256}, (1536, 256)), ((4000, 3000), {"longest": 1536}, (1182, 887)),
-                                      ((40, 30), {}, (1024, 768)), ((300, 300), {"longest": 1536}, (1024, 1024)), ((1, 1), {}, (1024, 1024))):
+                                      ((40, 30), {}, (1024, 768)), ((300, 300), {"longest": 1536}, (1024, 1024)), ((1, 1), {}, (1024, 1024)),
+                                      ((5, 4), {"longest": 1536}, (1145, 916)), ((89, 146), {"longest": 1536}, (800, 1312))):
             self.runs = []
             made = self.vary(colorful(size) if min(size) > 1 else Image.new("RGB", size, "red"), **settings)
             self.assertEqual(made, whole, (size, settings))
             run = self.runs[0]
             sides = int(run["-W"]), int(run["-H"])
             self.assertTrue(sides[0] * sides[1] <= 1024 * 1024 and not sides[0] % 16 and not sides[1] % 16, sides)
-            self.assertTrue(all(abs(side - wanted) < 16 for side, wanted in zip(sides, whole)), (sides, whole))
+            self.assertTrue(all(abs(side - wanted) <= 16 for side, wanted in zip(sides, whole)), (sides, whole))
             self.assertEqual(self.given.size, sides, "the model gets the picture at the size it draws")
 
     def test_the_wording_and_the_settings(self):
         given = colorful((480, 320))
         for settings, text, steps, seed in (({}, adapter.CHANGES["more"], "2", "0"),
                                             ({"change": "little", "quality": "fine", "seed": 5}, adapter.CHANGES["little"], "4", "5"),
-                                            ({"description": "at sunset (in winter)"}, adapter.CHANGES["more"] + r" It may differ in this: at sunset \(in winter\)", "2", "0"),
-                                            ({"description": " \u200b "}, adapter.CHANGES["more"], "2", "0")):
+                                            ({"description": "at sunset (in winter)."}, adapter.WISHED["more"].format(r"at sunset \(in winter\)"), "2", "0"),
+                                            ({"description": "snow", "change": "little"}, adapter.WISHED["little"].format("snow"), "2", "0"),
+                                            ({"description": " \u200b "}, adapter.CHANGES["more"], "2", "0"),
+                                            ({"description": " ... "}, adapter.CHANGES["more"], "2", "0")):
             self.runs = []
             self.vary(given, **settings)
             run = self.runs[0]
             self.assertEqual((run["text"], run["--steps"], run["--seed"], run["-r"]), (text, steps, seed, "given.png"), settings)
-        self.assertIn("another viewpoint", adapter.CHANGES["more"])
+        self.assertEqual(adapter.CHANGES["little"], "Make a new variation of this picture: keep its subject, framing, style and "
+                                                    "colors, but change the details.")
+        self.assertTrue(adapter.CHANGES["more"].startswith("Make a different picture of the same subject: another viewpoint, another framing"))
+        self.assertNotIn("light and colors", adapter.WISHED["more"] + adapter.WISHED["little"])
+
+    def test_the_new_picture_is_the_model_s(self):
+        def painted(picture, run):              # something the given picture does not have, with a mark in one corner
+            drawn = Image.new("RGB", picture.size, (20, 200, 90))
+            drawn.paste((250, 10, 10), (0, 0, picture.width // 4, picture.height // 4))
+            return drawn
+        self.painter = painted
+        for size, settings in (((480, 320), {}), ((4000, 3000), {"longest": 1536}), ((5, 4), {"longest": 1536}), ((89, 146), {"longest": 1536})):
+            self.runs = []
+            made = self.vary(colorful(size) if min(size) > 5 else Image.new("RGB", size, "blue"), **settings)
+            with Image.open(os.path.join(self.dir, "picture.png")) as result:
+                result = result.convert("RGB")
+                self.assertEqual(result.getpixel((2, 2)), (250, 10, 10), size)
+                for corner in ((made[0] - 1, made[1] - 1), (made[0] - 1, 0), (0, made[1] - 1)):
+                    self.assertEqual(result.getpixel(corner), (20, 200, 90), (size, corner))       # no black edge
+                self.assertLess(abs(result.getpixel((made[0] // 4 + 3, 2))[0] - 20), 30, "resized, not cut or flipped")
+            sides = int(self.runs[0]["-W"]), int(self.runs[0]["-H"])
+            self.assertLessEqual(sides[0] * sides[1], 1024 * 1024, (size, sides))
 
     def test_what_cannot_work(self):
         for picture, settings, reason in ((colorful((1400, 200)), {}, "too long and narrow"),

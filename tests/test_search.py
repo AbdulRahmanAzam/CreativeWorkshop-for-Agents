@@ -30,6 +30,7 @@ FIRST = {
     "make variations of a picture": "image.generate.variation",
     "image variations": "image.generate.variation",
     "generate alternatives to a design": "image.generate.variation",
+    "generate a similar image": "image.generate.variation",
     "generate an image from text": "image.generate.from-text",
     "text to image generator": "image.generate.from-text",
     "make a picture from a description": "image.generate.from-text",
