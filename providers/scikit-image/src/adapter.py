@@ -91,9 +91,13 @@ def _load_rgb(path):
                 arr = np.asarray(im.convert("RGB"))
             elif "transparency" in im.info and not several:
                 if im.format == "PNG" and im.mode in ("L", "I;16"):
-                    # Pillow expands 2/4-bit gray pixels to bytes, but leaves the key unscaled.
-                    scale = {"L;2": 85, "L;4": 17}.get(im.png.im_rawmode, 1)
-                    alpha = arr != im.info["transparency"] * scale
+                    # Pillow expands 2/4-bit gray pixels to bytes. Before 13.1 it left the key as stored (0 to 3,
+                    # or 0 to 15); since then it expands the key too. A key above those was expanded already.
+                    bits = {"L;2": 2, "L;4": 4}.get(im.png.im_rawmode)
+                    key = im.info["transparency"]
+                    if bits and key < 2 ** bits:
+                        key *= 255 // (2 ** bits - 1)
+                    alpha = arr != key
                 else:
                     arr = np.asarray(im.convert("RGBA"))
             turn = UPRIGHT.get(im.getexif().get(ExifTags.Base.Orientation))
