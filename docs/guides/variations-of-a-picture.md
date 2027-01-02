@@ -32,7 +32,7 @@ vary. With the description `in winter`, it got snow, snowy trees and white mount
 dark room lit by its candle. Writing in a picture, such as the road signs, comes out garbled.
 
 On a laptop graphics chip (NVIDIA RTX 3050, 4 GB), most variations of 1024 pixels took 17 to 31 seconds, and some about
-100 seconds, as the same computer was also running other work. Without a graphics chip, count several minutes.
+100 seconds. Without a graphics chip, count several minutes.
 
 ## Good to know
 
